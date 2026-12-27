@@ -107,6 +107,21 @@ _NATIVE_SHELL_RE = re.compile(r"(?i)powershell|pwsh|\bcmd\b|command prompt|invit
 # browser that starts shows nothing at first.
 QUIET = 0.6
 SETTLE = {**dict.fromkeys(("click", "type_text", "press_keys", "scroll", "drag"), (1.5, QUIET)), "open_url": (3.0, 2.0)}
+# Shortcuts expected to change the window or its controls; silent keys (copy, save, space) stay on the fast path.
+_QUICK_KEYS = frozenset({
+    "return", "escape", "alt+f4",
+    "cmd+w", "ctrl+w", "cmd+shift+w", "ctrl+shift+w",
+    "cmd+t", "ctrl+t", "cmd+shift+t", "ctrl+shift+t",
+    "cmd+n", "ctrl+n", "cmd+shift+n", "ctrl+shift+n",
+    "kp_enter", "num_enter", "numpad_enter",
+})
+_QUICK_POLLS = (0.15, 0.45)
+_QUICK_NOTE = ("Could not confirm a change after this action (normal for a checkbox, toggle or multi-step batch): "
+               "check the screen before repeating it or saying it is done.")
+
+
+def _is_quick_key(asked: str) -> bool:
+    return canon_keys(asked) in _QUICK_KEYS
 SEND_KEYS = {"cmd+return", "ctrl+return", "cmd+shift+d", "alt+s"}   # a send in a chat, a mail and beside a message; elsewhere a page break, a new line
 MAIL = {"outlook", "olk", "thunderbird", "mail", "geary", "evolution"}
 WEBMAIL = {"gmail", "outlook"}   # in the title of a browser's window
@@ -1197,6 +1212,7 @@ class Driver:
         self._cut: dict[str, list[tuple[str, str]]] = {}    # the line Ctrl+U took out: Ctrl+Y puts it back
         self._windows: list[tuple[str, str]] = []   # those on the screen, as last listed
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
+        self._quick_before: Optional[tuple[Optional[tuple[str, str, tuple[tuple[tuple[str, str], int], ...]]], float]] = None
         self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
         self.waited = False   # the brain waited for the network since it was shown the screen: up to a minute and a half
 
@@ -1408,7 +1424,7 @@ class Driver:
         """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no
         vision model) and a screenshot of the whole screen from the companion app. Its numbers are what the brain's
         `element` means until the next one."""
-        self._moved, self._windows = None, []
+        self._moved, self._quick_before, self._windows = None, None, []
         seen = self._look()
         self.shown, self.waited = self.screen, False
         return {**seen, "apps": open_names(self._windows, _APP_CACHE.get(self.platform) or {}, self.policy.app_blocked)}
@@ -1416,6 +1432,7 @@ class Driver:
     def look_after(self, cancelled: Callable[[], bool] = lambda: False) -> dict[str, Any]:
         """What the brain is shown after its actions, once what the last gesture opened is there. Controls read a moment
         ago (that wait, an app that opened) are not read again: only the picture is taken."""
+        self._quick_before = None
         if self._moved is not None:
             at, name, before = self._moved
             seconds, quiet = SETTLE[name]
@@ -1424,6 +1441,59 @@ class Driver:
         seen = self._look(reuse_ax=True)
         self.shown, self.waited = self.screen, False
         return seen
+
+    @staticmethod
+    def _ax_signature(screen: Screen) -> Optional[tuple[str, str, tuple[tuple[tuple[str, str], int], ...]]]:
+        if screen.hidden or not screen.controls:
+            return None
+        counts = Counter((c.role, _still(c.label)) for c in screen.controls.values())
+        return (screen.app, _still(screen.title), tuple(sorted(counts.items())))
+
+    def quick_confirmed(self, calls: list[dict[str, Any]], results: list[dict[str, Any]],
+                        cancelled: Callable[[], bool]) -> bool:
+        """Checks via AX only (no screenshot, no model call) that a quick turn ending on a click or allowlisted key
+        changed the window or its controls. Returns False and marks the last result unconfirmed when no change could
+        be confirmed or the baseline is unknown, so the caller falls back to look_after()."""
+        if not calls or not results:
+            return True
+        last_call = calls[-1]
+        name = str(last_call.get("name") or "")
+        if name == "press_keys":
+            if not _is_quick_key(str((last_call.get("args") or {}).get("keys") or "")):
+                return True
+        elif name != "click":
+            return True
+        snap = self._quick_before
+        self._quick_before = None
+        before_sig, acted_at = snap if snap is not None else (None, self.clock())
+        if before_sig is not None:
+            got_read = False
+            for delay in _QUICK_POLLS:
+                if cancelled():
+                    return False
+                if (wait := acted_at + delay - self.clock()) > 0:
+                    self.sleep(wait)
+                if cancelled():
+                    return False
+                if self._controls_now() is None:
+                    if cancelled():
+                        return False
+                    continue
+                if cancelled():
+                    return False
+                fresh_sig = self._ax_signature(self.screen)
+                if fresh_sig is not None:
+                    got_read = True
+                    if fresh_sig != before_sig:
+                        self._moved = None
+                        return True
+            if got_read:
+                self._moved = None   # already polled a readable AX tree; let look_after() reuse it
+        last_out = results[-1].get("result")
+        if isinstance(last_out, dict):
+            last_out["confirmed"] = False
+            last_out.setdefault("note", _QUICK_NOTE)
+        return False
 
     def _look(self, *, with_image: bool = True, reuse_ax: bool = False) -> dict[str, Any]:
         mode = "ax" if self.snap is not None else os.environ.get("TALARIA_CAPTURE_MODE", "ax")
@@ -2374,7 +2444,7 @@ class Driver:
         return words + (tr(" : ", ": ", ": ", ": ") + said.format(short(_shown(text), 60)) if text else "") + tr(" ?", "?", "?", "?"), f"{what} {verb}".strip(), to
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
-        self._ax_fresh_target = None
+        self._ax_fresh_target, self._quick_before = None, None
         self._asked, self._access, self._about, self.sending = "", False, str(args.get("about") or ""), False
         self._to, self._going = _shown(args.get("to") or ""), False
         selected, self._all = self._all, False
@@ -2423,7 +2493,9 @@ class Driver:
             self._glide(control, args, cancelled=cancelled)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
-            out = self.call(cu)
+            quick_sig = [None if self._stale else self._ax_signature(self.screen)]
+            out = self.call(cu, again=lambda: quick_sig.__setitem__(0, self._ax_signature(self.screen)))
+            self._quick_before = (quick_sig[0], self.clock())
             self._writing = control is not None and kind(control.role) == "champ"
             self._field = control.label if self._writing else called if control is None else ""   # after a button, the cursor may be anywhere
             self._box, self._tabbed = control if self._writing else None, False
@@ -2618,7 +2690,11 @@ class Driver:
                 self._own_clipboard(cancelled)
             if where and not ends and combo not in _PASTE_KEYS and not ran:
                 self._pressed(cu["keys"], where, cancelled)
-            out = self.call(cu)
+            verify_key = _is_quick_key(asked)
+            quick_sig = [None if (not verify_key or self._stale) else self._ax_signature(self.screen)]
+            out = self.call(cu, again=(lambda: quick_sig.__setitem__(0, self._ax_signature(self.screen))) if verify_key else None)
+            if verify_key:
+                self._quick_before = (quick_sig[0], self.clock())
             if where and ran:
                 self._ended()
                 if not ends:   # Ctrl+O brings the next command, Alt+A keeps this one

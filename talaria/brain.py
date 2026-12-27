@@ -883,7 +883,7 @@ def _all_ok(results: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
     for c in calls:
         r = results.get(c["call_id"])
         if not isinstance(r, dict) or r.get("ok") is not True or r.get("skipped") or r.get("refused") or r.get("under_cursor") \
-                or r.get("unchanged") or r.get("seen") is False:
+                or r.get("unchanged") or r.get("seen") is False or r.get("confirmed") is False:
             return False
     return True
 
@@ -1905,7 +1905,8 @@ class Brain:
                     return
                 results.update(known)
                 wire_calls, worked = [*wire_calls, *dated], [*worked, *(c for c in dated if known[c["call_id"]]["ok"])]
-            self._settled(wire_calls, len(worked))
+            settled = sum(1 for c in worked if (results.get(c["call_id"]) or {}).get("confirmed") is not False)
+            self._settled(wire_calls, settled)
             believed = any(isinstance(r, dict) and (r.get("refused") or r.get("blocked") or r.get("cancelled")
                                                     and "took over" not in str(r.get("error"))) for r in results.values())
             stuck = safety.cover(_stuck_on(failed, results, wire_calls), 60)
@@ -1943,6 +1944,9 @@ class Brain:
                 not_said["why"] = "a switch or a choice was clicked but did not change: look at the screen and go on"
             elif any(isinstance(r, dict) and r.get("ok") is True and r.get("seen") is False for r in results.values()):
                 not_said["why"] = "it was asked to open, but no window of it was seen in front: look at the screen before saying it is open"
+            elif any(isinstance(r, dict) and r.get("confirmed") is False for r in results.values()):
+                not_said["why"] = ("could not confirm a change after this action (normal for a checkbox or toggle): "
+                                   "look at the screen before repeating it or saying it is done")
             elif left and not unsaid and _all_ok(results, wire_calls):
                 checked = not_said["why"] + "; " if _unchecked(results, wire_calls) or self.more.get(task_id) or self.notes else ""
                 not_said["why"] = (f"{checked}nothing shows that this is done: {left}. Look at the screen and go on; if it is done, "
@@ -4018,8 +4022,20 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             return {"results": results}
         if task_id in quick:
             quick.discard(task_id)
-            if _quick_ok({str(r.get("call_id")): r.get("result") for r in results}, calls):
-                return {"results": results}
+            res_map = {str(r.get("call_id")): r.get("result") for r in results}
+            if _all_ok(res_map, calls) and not _unchecked(res_map, calls):
+                confirmed = driver.quick_confirmed(calls, results, lambda: task_id in cancelled)
+                if task_id in cancelled:
+                    return None
+                if confirmed and _quick_ok(res_map, calls):
+                    brain.front = (driver.screen.app, driver.screen.title)
+                    return {"results": results}
+                if not confirmed and calls and isinstance((results[-1].get("result") or {}), dict) \
+                        and (results[-1].get("result") or {}).get("confirmed") is False:
+                    last_call = calls[-1]
+                    about = {"id": task_id, "call_id": last_call.get("call_id"),
+                             **({"part": last_call["part"]} if last_call.get("part") else {})}
+                    send({"type": "result", **about, "name": last_call.get("name"), "ok": True, "proved": False})
         seen = driver.look_after(lambda: task_id in cancelled)
         brain.front = (driver.screen.app, driver.screen.title)
         return None if task_id in cancelled else {"results": results, **seen}

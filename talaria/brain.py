@@ -3218,7 +3218,7 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             if getattr(call, "id", None):
                 thoughts[call.id] = thought
         while len(thoughts) > KEPT_THOUGHTS:
-            del thoughts[next(iter(thoughts))]
+            thoughts.pop(next(iter(list(thoughts)), None), None)   # two requests may tidy it at the same moment
         return thought
 
     def heard(chunks: Any) -> Any:

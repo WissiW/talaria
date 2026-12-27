@@ -186,10 +186,48 @@ enum Snapper {
     static func value(of text: String, in role: String) -> String { String(text.prefix(role == "AXStaticText" ? longText : 80)) }
 
     private static let fetched = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
-                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXPlaceholderValueAttribute] as CFArray
+                                  kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXPlaceholderValueAttribute, kAXEnabledAttribute]
 
     /// Self-test: an invented window, read instead of the screen; a page's address is its value.
     static var testTree: [AXUIElement: Values]?
+
+    /// Self-test: what an invented element answers to a question; nil when it says nothing.
+    static var testAsk: ((AXUIElement, [String]) -> [AnyObject]?)?
+
+    /// Several things of an element in one question. `late`: its app, busy, did not answer in time.
+    static func ask(_ element: AXUIElement, _ what: [String] = fetched) -> (list: [AnyObject]?, late: Bool) {
+        if let testAsk { return (testAsk(element, what), false) }
+        var raw: CFArray?
+        let error = AXUIElementCopyMultipleAttributeValues(element, what as CFArray, AXCopyMultipleAttributeOptions(), &raw)
+        return (error == .success ? (raw as? [AnyObject]).flatMap { $0.count == what.count ? $0 : nil } : nil, error == .cannotComplete)
+    }
+
+    /// A window read once, for all that is asked of it at that moment: each of its elements answers once. What is read later is another reading.
+    final class Reading {
+        private var answers: [AXUIElement: [AnyObject]] = [:], lists: [AXUIElement: Set<AXUIElement>] = [:]
+
+        func ask(_ element: AXUIElement) -> (list: [AnyObject]?, late: Bool) {
+            if let known = answers[element] { return (known, false) }
+            let now = Snapper.ask(element)
+            answers[element] = now.list
+            return now
+        }
+
+        func values(_ element: AXUIElement) -> Values {
+            testTree != nil ? attributes(of: element) : ask(element).list.map(Snapper.read) ?? Values()
+        }
+
+        /// The rows of a long list that its app says are not on the screen: there may be thousands, and each is slow to ask. None when it does not say.
+        func away(_ list: AXUIElement, _ role: String, _ children: [AXUIElement]) -> Set<AXUIElement> {
+            if let known = lists[list] { return known }
+            let rows = ["AXVisibleRows", "AXRows"]
+            guard children.count > 40, let what = ["AXTable": rows, "AXOutline": rows, "AXList": ["AXVisibleChildren", "AXChildren"]][role],
+                  let said = Snapper.ask(list, what).list, let shown = said[0] as? [AXUIElement], let all = (said[1] as? [AXUIElement]).map(Set.init),
+                  !shown.isEmpty, all.isSuperset(of: shown) else { return [] }
+            lists[list] = all.subtracting(shown)
+            return lists[list]!
+        }
+    }
 
     /// Its name among its title, its description and what it holds.
     static func naming(_ texts: [String]) -> (name: String, held: Bool) {
@@ -199,16 +237,13 @@ enum Snapper {
 
     static func attributes(of element: AXUIElement) -> Values {
         if let testTree { return testTree[element] ?? Values() }
-        var raw: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(element, fetched, AXCopyMultipleAttributeOptions(), &raw) == .success,
-              let list = raw as? [AnyObject] else { return Values() }
-        return read(list)
+        return ask(element).list.map(read) ?? Values()
     }
 
     /// What macOS answers for `fetched`, in its order.
     static func read(_ list: [AnyObject]) -> Values {
         var values = Values()
-        guard list.count == 9 else { return values }
+        guard list.count >= 9 else { return values }
         values.role = (list[0] as? String) ?? ""
         let secret = (list[7] as? String) == kAXSecureTextFieldSubrole   // a password: neither read nor counted, only that there is one
         (values.name, values.held) = naming([list[1], list[2], secret ? "" as NSString : list[3]].map { ($0 as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) })
@@ -235,12 +270,12 @@ enum Snapper {
     }
 
     /// A button in a web page often has no name of its own: the text is in its children.
-    static func childText(of element: AXUIElement) -> String {
+    static func childText(of element: AXUIElement, by read: (AXUIElement) -> Values = attributes) -> String {
         var collected: [String] = []
         var queue: [(AXUIElement, Int)] = [(element, 0)]
         while !queue.isEmpty, collected.count < 4 {
             let (node, depth) = queue.removeFirst()
-            let values = attributes(of: node)
+            let values = read(node)
             if depth > 0, !values.name.isEmpty { collected.append(values.name) }
             if depth < 3 { queue += values.children.prefix(8).map { ($0, depth + 1) } }
         }

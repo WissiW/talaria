@@ -375,6 +375,7 @@ class WindowPaper: Paper {
         let text: String?     // Paper.text
         var secret = false    // a password
         var searches = false
+        var unread = false    // no control: here are rows that were not read, and may hold anything
     }
 
     let site: String, name: String
@@ -384,22 +385,35 @@ class WindowPaper: Paper {
     private(set) var isPage = false
     fileprivate let app: NSRunningApplication, root: AXUIElement
     private var kept: [Int: AXUIElement] = [:]
+    /// Only while its board is made: what was just read of it is not read again. Never when something is done.
+    private var first: (list: [Control], whole: Bool)?
 
     /// Nil: a protected app, or a browser, whose pages each have their own paper.
-    convenience init?(app: NSRunningApplication, window: AXUIElement) {
+    convenience init?(app: NSRunningApplication, window: AXUIElement, reading: Snapper.Reading? = nil) {
         guard !Veil.protects(app), !Veil.browses(app) else { return nil }
-        self.init(app, window, site: app.localizedName ?? "", name: Self.text(window, kAXTitleAttribute) ?? "")
+        self.init(app, window, site: app.localizedName ?? "", name: Self.text(window, kAXTitleAttribute) ?? "", reading: reading)
     }
 
-    fileprivate init(_ app: NSRunningApplication, _ window: AXUIElement, site: String, name: String, asks: Bool = false) {
+    /// The paper of a window, or of its `page`, and what can be done in it. A window is read once for both; whatever is asked of its paper later is read then.
+    static func read(_ window: AXUIElement, of app: NSRunningApplication, page: Veil.Page? = nil, asks: Bool = false) -> (paper: WindowPaper, board: Board)? {
+        let reading = Snapper.Reading(), paper: WindowPaper?
+        if let page { paper = PagePaper(app: app, window: window, page: page, asks: asks) } else { paper = WindowPaper(app: app, window: window, reading: reading) }
+        guard let paper, !paper.isPage else { return nil }
+        defer { paper.first = nil }
+        return (paper, Board(paper, front: ElementMap.front(window, of: app, title: paper.name, reading: reading), web: page != nil))
+    }
+
+    fileprivate init(_ app: NSRunningApplication, _ window: AXUIElement, site: String, name: String, asks: Bool = false, reading: Snapper.Reading? = nil) {
         (self.app, self.window, self.site, self.name, self.asks) = (app, window, site, name, asks)
         root = AXUIElementCreateApplication(app.processIdentifier)
-        let there = controls().list.filter { !$0.secret }
-        for (id, control) in there.enumerated() {
+        let all = controls(reading: reading), there = all.list.filter { !$0.secret }
+        if reading != nil { first = all }
+        for (id, control) in there.enumerated() where !control.unread {
             kept[id] = control.node
             var box: Int?
-            // Only the first button that is off after an empty box, and before the next one.
-            if control.kind == .button, !control.lit, let last = there[..<id].lastIndex(where: { $0.kind == .box }), Hand.same(there[last].text ?? "?", ""),
+            // Only the first button that is off after an empty box, and before the next one. Never past rows that were not read.
+            if control.kind == .button, !control.lit, !there[..<id].contains(where: \.unread),
+               let last = there[..<id].lastIndex(where: { $0.kind == .box }), Hand.same(there[last].text ?? "?", ""),
                !there[(last + 1)..<id].contains(where: { $0.kind == .button && !$0.lit }) { box = last }
             places.append(Place(id: id, kind: control.kind, name: control.name, box: box))
         }
@@ -507,7 +521,12 @@ class WindowPaper: Paper {
         return true
     }
 
-    func text(_ place: Int) -> String? { kept[place].flatMap(Self.control)?.text }
+    private func now(_ place: Int) -> Control? {
+        guard let node = kept[place] else { return nil }
+        return first?.list.first { CFEqual($0.node, node) } ?? Self.control(node)
+    }
+
+    func text(_ place: Int) -> String? { now(place)?.text }
 
     func gone(_ place: Int) -> Bool {
         guard let node = kept[place], still() == nil else { return false }
@@ -517,7 +536,7 @@ class WindowPaper: Paper {
     func lit(_ place: Int) -> Bool {
         guard let known = places.first(where: { $0.id == place }) else { return false }
         guard let box = known.box.flatMap({ kept[$0] }) else {
-            let now = kept[place].flatMap(Self.control)
+            let now = now(place)
             return now?.lit == true && now?.name == known.name
         }
         // Some pages make it again as the text comes.
@@ -531,7 +550,7 @@ class WindowPaper: Paper {
     }
 
     func filled() -> Set<Int> {
-        let now = controls(boxes: true)
+        let now = first ?? controls(boxes: true)
         let held = now.list.filter { $0.kind == .box && !$0.searches && !Hand.same($0.text ?? "?", "") }
         return Set(held.map { box in kept.first { CFEqual($0.value, box.node) }?.key ?? -1 } + (now.whole ? [] : [-1]))
     }
@@ -647,26 +666,47 @@ class WindowPaper: Paper {
 
     // MARK: Accessibility
 
-    /// In their order, and whether that is all of them. `after`: from this box on; `boxes`: the others may be left out.
-    fileprivate func controls(after box: AXUIElement? = nil, boxes: Bool = false) -> (list: [Control], whole: Bool) {
-        var list: [Control] = [], left = [window], seen = 0, whole = true
-        let limit = Date().addingTimeInterval(0.5)
-        while seen < 3000, Date() < limit, let node = left.popLast() {
+    /// In their order, and whether that is all of them. `after`: from this box on; `boxes`: the others may be left out. The rows of a long list
+    /// that are not on the screen come last: its app makes each for the answer.
+    fileprivate func controls(after box: AXUIElement? = nil, boxes: Bool = false, reading: Snapper.Reading? = nil) -> (list: [Control], whole: Bool) {
+        var found: [(control: Control, at: [Int])] = []   // at: its place in the tree
+        var left = [(node: window, at: [Int]())], later: [(node: AXUIElement, at: [Int])] = []
+        var seen = 0, whole = true, rows = 0, since = Date()
+        let reading = reading ?? Snapper.Reading(), limit = Date().addingTimeInterval(0.5)
+        while seen < 3000, Date() < limit {
+            if left.isEmpty, let row = later.last {
+                if rows == 0 { since = Date() }
+                // After ten, how long the others take is known: not when that is twice the time there is.
+                if rows == 10, Date().timeIntervalSince(since) / 10 * Double(later.count) > 1 { break }
+                rows += 1
+                left = [row]
+                later.removeLast()
+            }
+            guard let (node, at) = left.popLast() else { break }
             seen += 1
-            let (role, children, late) = Self.look(node)
+            AXUIElementSetMessagingTimeout(node, 0.3)
+            let (values, late) = reading.ask(node), role = values?[0] as? String ?? "", children = values?[6] as? [AXUIElement] ?? []
             if late { whole = false }
             if role == "AXWebArea" {   // the page such an app is made of
                 isPage = true
-                let found = Self.search(node, for: Self.keys, most: 500)
-                list += found.nodes.compactMap(Self.control)
-                whole = whole && found.whole
-            } else {
-                if let control = Self.control(node) { list.append(control) }
-                left += children.reversed()
+                let page = Self.search(node, for: Self.keys, most: 500)
+                found += page.nodes.compactMap { Self.control($0) }.enumerated().map { ($1, at + [$0]) }
+                whole = whole && page.whole
+                continue
+            }
+            if let control = Self.control(node, values.map { [$0[0], $0[7], $0[1], $0[2], $0[8], $0[3], $0[9]] }, late: late) { found.append((control, at)) }
+            let away = reading.away(node, role, children)
+            for (place, child) in children.enumerated().reversed() {
+                if away.contains(child) { later.append((child, at + [place])) } else { left.append((child, at + [place])) }
             }
         }
+        if let next = (left + later).min(by: { $0.at.lexicographicallyPrecedes($1.at) }) {
+            whole = false
+            found.append((Control(node: next.node, kind: .box, name: "", lit: false, text: nil, unread: true), next.at))
+        }
+        var list = found.sorted { $0.at.lexicographicallyPrecedes($1.at) }.map(\.control)
         if let box { list = Array(list.drop { !CFEqual($0.node, box) }.dropFirst()) }
-        return (list, whole && left.isEmpty)
+        return (list, whole)
     }
 
     fileprivate static let keys = ["AXTextFieldSearchKey", "AXButtonSearchKey", "AXCheckBoxSearchKey"]
@@ -724,11 +764,13 @@ class WindowPaper: Paper {
     /// Nil for anything else than a box, a button or a box to tick. One that did not answer in time may be a box, and hold a text.
     fileprivate static func control(_ node: AXUIElement) -> Control? {
         AXUIElementSetMessagingTimeout(node, 0.3)
-        var raw: CFArray?
-        let asked = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute, kAXEnabledAttribute]
-        let error = AXUIElementCopyMultipleAttributeValues(node, asked as CFArray, AXCopyMultipleAttributeOptions(), &raw)
-        if error == .cannotComplete { return Control(node: node, kind: .box, name: "", lit: false, text: nil) }
-        guard error == .success, let values = raw as? [AnyObject], values.count == asked.count else { return nil }
+        let now = Snapper.ask(node, [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXValueAttribute, kAXEnabledAttribute])
+        return control(node, now.list, late: now.late)
+    }
+
+    private static func control(_ node: AXUIElement, _ values: [AnyObject]?, late: Bool) -> Control? {
+        if late { return Control(node: node, kind: .box, name: "", lit: false, text: nil) }
+        guard let values else { return nil }
         let role = values[0] as? String ?? "", subrole = values[1] as? String ?? "", lit = values[6] as? Bool ?? true
         var names = [values[2], values[3]].compactMap { $0 as? String }
         switch role {
@@ -918,7 +960,7 @@ final class PagePaper: WindowPaper {
         back()
     }
 
-    fileprivate override func controls(after box: AXUIElement? = nil, boxes: Bool = false) -> (list: [Control], whole: Bool) {
+    fileprivate override func controls(after box: AXUIElement? = nil, boxes: Bool = false, reading: Snapper.Reading? = nil) -> (list: [Control], whole: Bool) {
         let found = Self.search(page, for: boxes ? [Self.keys[0]] : Self.keys, after: box, most: box == nil ? 500 : 12)
         // A frame may be another site's: nothing is done in it, but a text it holds counts.
         var frames: [AXUIElement: Bool] = [:], list: [Control] = [], whole = found.whole

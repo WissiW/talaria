@@ -112,14 +112,12 @@ final class MacSpot: Spot {
     private func keep(asks: Bool) {
         guard let app, let window, let shot else { return }
         let began = Date(), browser = shot.window.browser
-        let paper = browser ? PagePaper(app: app, window: window, page: shot.page, asks: asks) : WindowPaper(app: app, window: window)
-        guard let paper, !paper.isPage else {
+        guard let (paper, board) = WindowPaper.read(window, of: app, page: browser ? shot.page : nil, asks: asks) else {
             if asks { WindowPaper.full(false, app.processIdentifier) }
             return
         }
         // Not for longer than a request takes: put back, its browser forgets these controls.
         if asks { queue.asyncAfter(deadline: .now() + 120) { [weak self] in paper.full(false); self?.forget() } }
-        let board = Board(paper, front: ElementMap.front(window, of: app, title: paper.name), web: browser)
         self.paper = paper
         kept.withLock { $0 = board }
         Trace.log("DERRIÈRE \(paper.site) : \(board.places.count) contrôles, \(board.offered.count) proposés, \(Int(Date().timeIntervalSince(began) * 1000)) ms")

@@ -1974,6 +1974,141 @@ enum SelfTest {
         check("Les autres écritures suivent ce qui a été dit avant un silence", said.others == ["Bonjour ouvre Hermès"], "\(said.others)")
     }
 
+    /// An invented window with a long list, as its app would describe it: the box and the buttons come after the list, or a box before it too.
+    private final class LongList {
+        let rows: Int, shown: Range<Int>, boxFirst: Bool
+        var says: ([AXUIElement], [AXUIElement]) -> [AnyObject]? = { [$0 as NSArray, $1 as NSArray] }   // which rows are on the screen, and which there are
+        var held: [Int: String] = [:]   // a box in this row, and what it holds
+        var message = "", slow = 0.0    // what the box after the list holds; and the time a row off the screen takes
+        private(set) var asked: [Int: Int] = [:]
+        private var numbers: [AXUIElement: Int] = [:]
+        private let lock = NSLock()
+
+        init(_ rows: Int, _ shown: Range<Int>, boxFirst: Bool = false) {
+            (self.rows, self.shown, self.boxFirst) = (rows, shown, boxFirst)
+            Snapper.testAsk = { [unowned self] element, what in lock.withLock { self.answer(element, what) } }
+            ElementMap.testRoot = window
+        }
+        func close() { (Snapper.testAsk, ElementMap.testRoot) = (nil, nil) }
+
+        func node(_ number: Int) -> AXUIElement {
+            let node = AXUIElementCreateApplication(pid_t(1_000_000 + number))
+            numbers[node] = number
+            return node
+        }
+        var window: AXUIElement { node(1) }
+        /// The window, what is around the list, then a row each: itself, its cell, its text.
+        var far: Int { asked.filter { $0.key >= 100 && !shown.contains(($0.key - 100) / 3) }.count }
+        static func name(_ row: Int) -> String { "Facture \(row)" }
+
+        private func answer(_ element: AXUIElement, _ what: [String]) -> [AnyObject]? {
+            guard let number = numbers[element] else { return nil }
+            if what.count == 2 { return says(shown.map { node(100 + $0 * 3) }, (0..<rows).map { node(100 + $0 * 3) }) }
+            asked[number, default: 0] += 1
+            var one: (role: String, title: String, value: String, frame: CGRect, lit: Bool, children: [Int]) = ("AXGroup", "", "", CGRect(x: 100, y: 100, width: 800, height: 600), true, [])
+            switch number {
+            case 1: (one.role, one.title, one.children) = ("AXWindow", "Factures", boxFirst ? [8, 2, 3, 4, 5] : [2, 3, 4, 5])
+            case 2: (one.role, one.frame, one.children) = ("AXScrollArea", CGRect(x: 100, y: 130, width: 800, height: 485), [6])
+            case 3: (one.role, one.title, one.value, one.frame) = ("AXTextField", "Message", message, CGRect(x: 100, y: 620, width: 500, height: 24))
+            case 4: (one.role, one.title, one.lit, one.frame) = ("AXButton", "Envoyer", false, CGRect(x: 610, y: 620, width: 90, height: 24))
+            case 5: (one.role, one.title, one.frame) = ("AXButton", "Enregistrer", CGRect(x: 710, y: 620, width: 90, height: 24))
+            case 6: (one.role, one.children) = ("AXTable", (0..<rows).map { 100 + $0 * 3 } + [7])
+            case 7: (one.role, one.title, one.frame) = ("AXButton", "Trier", CGRect(x: 100, y: 130, width: 800, height: 20))
+            case 8: (one.role, one.title, one.frame) = ("AXTextField", "Recherche libre", CGRect(x: 100, y: 105, width: 500, height: 20))
+            default:
+                let row = (number - 100) / 3, part = (number - 100) % 3
+                if !shown.contains(row), slow > 0 { Thread.sleep(forTimeInterval: slow) }
+                one.frame = CGRect(x: 100, y: 150 + (row - shown.lowerBound) * 20, width: 800, height: 20)
+                (one.role, one.children) = part == 0 ? ("AXRow", [number + 1]) : part == 1 ? ("AXCell", [number + 1]) : (held[row] == nil ? "AXStaticText" : "AXTextField", [])
+                if part == 2 { (one.title, one.value) = held[row].map { ("Note", $0) } ?? ("", Self.name(row)) }
+            }
+            return what.map { name -> AnyObject in
+                switch name {
+                case kAXRoleAttribute: return one.role as NSString
+                case kAXTitleAttribute: return one.title as NSString
+                case kAXValueAttribute: return one.value as NSString
+                case kAXPositionAttribute: return AXValueCreate(.cgPoint, &one.frame.origin)!
+                case kAXSizeAttribute: return AXValueCreate(.cgSize, &one.frame.size)!
+                case kAXEnabledAttribute: return one.lit as NSNumber
+                case kAXChildrenAttribute: return one.children.map(node) as NSArray
+                default: return kCFNull
+                }
+            }
+        }
+    }
+
+    /// A long list: its rows on the screen are read first, and what is off the screen is never said not to be there.
+    @_optimize(none) private static func listTrial() {
+        func seen(_ list: LongList) -> (names: Set<String>, cut: Bool) {
+            let front = ElementMap.front(list.window, of: .current, title: "Factures")
+            return (Set(front.controls.map(\.label)), front.cut)
+        }
+        func made(_ list: LongList) -> (paper: WindowPaper, board: Board)? { WindowPaper.read(list.window, of: .current) }
+        /// « Enregistrer » stands alone: it may be pressed behind only when all that the window holds is known.
+        func saves(_ list: LongList) -> [Step]? {
+            guard let board = made(list)?.board, let button = board.places.first(where: { $0.name == "Enregistrer" }) else { return nil }
+            return board.steps([["do": "press", "id": button.id]])
+        }
+        let after: Set<String> = ["Message", "Envoyer", "Enregistrer", "Trier"], rows = { (shown: Range<Int>) in Set(shown.map(LongList.name)) }
+
+        var list = LongList(5000, 4000..<4024)
+        let long = seen(list), few = list.far
+        list.close()
+        check("Une très longue liste : ses lignes à l'écran et ce qui la suit sont lus, pas les autres", long.names.isSuperset(of: rows(4000..<4024).union(after)) && few == 0, "\(long.names.count) noms, \(few) questions hors de l'écran")
+        list = LongList(1000, 400..<424)
+        let usual = seen(list)
+        list.close()
+        check("… et elle ne se dit lue en entier que comme avant", long.cut && !usual.cut, "\(long.cut), \(usual.cut)")
+
+        let answers: [(String, ([AXUIElement], [AXUIElement]) -> [AnyObject]?)] = [
+            ("ne répond pas", { _, _ in nil }), ("ne sait pas", { _, _ in [kCFNull, kCFNull] }), ("n'en montre aucune", { _, all in [[AXUIElement]() as NSArray, all as NSArray] }),
+            ("en montre d'autres", { _, all in [[AXUIElementCreateApplication(999_999)] as NSArray, all as NSArray] })]
+        for (name, says) in answers {
+            list = LongList(200, 100..<124)
+            list.says = says
+            let there = seen(list), steps = saves(list), far = list.far
+            list.close()
+            check("Une app qui \(name) : toutes ses lignes sont lues, comme avant", there.names.isSuperset(of: rows(100..<124).union(after)) && far == 176 * 3 && steps != nil, "\(there.names.count) noms, \(far) lues hors de l'écran, \(steps.map { "\($0.count) pas" } ?? "refusé")")
+        }
+
+        // What decides whether a button may be pressed behind: all that the window holds, on the screen or not.
+        list = LongList(200, 100..<124)
+        let whole = saves(list), read = list.far
+        list.held = [3: "Un texte déjà écrit"]
+        let told = saves(list)
+        list.held = [3: "4970 1012 3456 7893"]
+        let card = saves(list)
+        list.close()
+        check("Deux cents lignes sont lues jusqu'au bout : un bouton se presse encore derrière", whole?.count == 1 && read == 176 * 3, "\(whole?.count ?? -1), \(read)")
+        check("… et ce que tient une case loin de l'écran est sur la carte", told?.first == .read(Place(id: 0, kind: .box, name: "Note"), "Un texte déjà écrit") && card == nil, "\(told ?? []), \(card?.count ?? -1)")
+        list = LongList(5000, 4000..<4024, boxFirst: true)
+        list.held = [3: "Un texte déjà écrit"]
+        let there = made(list), some = saves(list)
+        list.close()
+        let own = there?.board.places.filter { $0.box != nil } ?? []
+        check("Une liste qui n'a pas pu être lue en entier : rien ne se presse derrière, et aucun bouton n'est dit d'une case", some == nil && own.isEmpty && there?.paper.filled().contains(-1) == true, "\(some?.count ?? -1), \(own)")
+        check("… mais la case qui la suit peut être écrite", there?.board.offered.contains { $0.kind == .box && $0.name == "Message" } == true, "\(there?.board.offered.map(\.name) ?? [])")
+
+        list = LongList(400, 100..<124)
+        list.slow = 0.005
+        let late = made(list), begun = list.far
+        list.close()
+        check("Des lignes trop lentes à lire toutes ne sont pas commencées", late?.board.offered.isEmpty == false && begun <= 30, "\(begun) questions hors de l'écran")
+
+        // One moment, one reading; what is asked later is asked again.
+        list = LongList(200, 100..<124)
+        let one = made(list), most = list.asked.values.max() ?? 0
+        guard let paper = one?.paper, let box = paper.places.first(where: { $0.name == "Message" }) else { list.close(); return check("Une fenêtre se lit", false, "") }
+        let empty = paper.text(box.id)
+        list.message = "Bonjour"
+        let now = paper.text(box.id), filled = paper.filled()
+        list.held = [3: "Un texte déjà écrit"]
+        let later = paper.filled()
+        list.close()
+        check("Une fenêtre se lit une seule fois pour tout ce qui se prépare derrière", most == 1, "\(most) fois le même élément")
+        check("… et tout est relu avant d'agir", empty == "" && now == "Bonjour" && filled == [box.id] && later == [box.id, -1], "\(empty ?? "?"), \(now ?? "?"), \(filled), \(later)")
+    }
+
     /// What is asked behind, from the words to what comes back: the gate first.
     @_optimize(none) private static func workTrial(_ edge: NotchEdge) {
         line("\nCe qui se fait derrière")
@@ -3845,6 +3980,7 @@ enum SelfTest {
                     return ElementMap.front(node(1), of: .current, title: "Page").cut
                 }
                 check("Une page lue à moitié se dit lue à moitié", cut == [false, true], "\(cut)")
+                listTrial()
             }
 
             // A text that may hold a secret is shown first.

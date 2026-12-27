@@ -66,18 +66,14 @@ To ask without leaving your window, hold them while you talk on a Mac; on Window
 <kbd>Shift</kbd> <kbd>Space</kbd>, talk, then press them again. You carry on, and the answer comes at the top of your screen; one
 about you, a mail or a message waits there for a click. An app, a site Talaria knows or the settings simply open.
 
-- **Mac:** to be heard this way, Dictation must be on (System Settings → Keyboard), and your Mac able to write down your language
-  by itself. If not, type the request.
-- **Windows and Linux:** Talaria reads the page behind only to show you where something is, and does not write in it yet. For the
-  rest, it offers to do it in front of you, or asks you to open Talaria. While it runs, these second keys are its own in every
-  app, even where they typed something, such as a non-breaking space: its page lets you pick others, or none. Under Wayland, your
-  desktop gives the keys and places the answer, which may open elsewhere, or take the keyboard.
+- **Mac:** to be heard this way, Dictation must be on (System Settings → Keyboard). If not, type the request.
+- **Windows and Linux:** Talaria does not write in the page behind yet: it offers to do it in front of you. These keys are its own
+  in every app while it runs; its page lets you pick others, or none. Under Wayland, your desktop gives the keys and places the answer.
 
 On a Mac, “Reply that Tuesday suits me” is written in the page or window you were looking at, behind what you are doing. Behind,
-it fills empty boxes and presses Send, Reply, Publish, Post, Comment, Save, Add or Search, or the “OK”, “Confirm”, “Submit” or
-“Continue” of the box it has just filled. Before it presses, a card shows you the exact text, the title or question above the
-button and its exact name, and waits for your yes. For any other button, to tick a box, in an app made of a web page, or when the
-page speaks of money, of deleting or of giving an access, it asks for your screen.
+it fills empty boxes and presses the button that goes with them (Send, Reply, Publish, Post, Save, Search…). Before it presses, a card
+shows you the exact text and the button's exact name, and waits for your yes. For any other button, or when the page speaks of money,
+of deleting or of giving an access, it asks for your screen.
 
 ### Update
 
@@ -111,10 +107,8 @@ restart the computer, then delete Talaria's folder, with its settings and histor
 </picture>
 
 1. **You ask.** The capsule appears, listens, and shows at once that it is on it. With nothing left to read it folds into its
-   sphere, and opens again when it has something to show or when you point at it. A question waits a minute for a yes, five for a
-   choice. The stop button stops the task first, then the session. A session you forget ends after two minutes, or when the
-   computer locks; an error that ends it stays until you close it. (On Linux the capsule does not fold, and that error closes by
-   itself.)
+   sphere (not on Linux), and opens again when it has something to show or when you point at it. The stop button stops the task
+   first, then the session. A session you forget ends after two minutes, or when the computer locks.
 2. **It looks.** Talaria reads the screen and the controls of the window in front.
 3. **It plans.** Your Hermes model plans what it can foresee and sends it back as one batch of gestures, then looks again when the
    rest depends on what appears.
@@ -139,7 +133,7 @@ Pick yours on the Talaria page in Hermes, with its thinking effort (`none` to `x
 Out of the box, the brain (GPT-5.4 mini) and the voice (GPT-Live) run on your Hermes subscription, within its
 included usage. The brain can run on any other model your Hermes reaches, if it reads images: an API key, or a ChatGPT
 subscription (`hermes auth add openai-codex`, then a model such as `gpt-6-luna`). With several API-key services, the effort was
-tried on stand-ins, not on the real ones yet ([which ones](CHANGELOG.md#0183--2026-12-27)).
+tried on stand-ins, not on the real ones yet ([more](CHANGELOG.md#0183--2026-12-27)).
 
 The voice is yours to pick too, on every system:
 
@@ -174,15 +168,14 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   gives away is clicked without a question. A form, a command Talaria wrote itself, a site or somebody you did not name are shown
   for three seconds, for you to stop them. With Hermes's approvals off, only those three seconds and the questions about commands
   go away.
-- **In live mode, without Talaria Live**, what your Hermes agent does itself with `computer_use` goes through Hermes's own
-  approvals, for the buttons whose name says it, or whose window asks it: with approvals off, nothing is asked. A `computer_use`
-  program is refused there: it cannot be read before it runs. In a script for Hermes's browser (`browser_exec`) nothing holds
-  these steps: the agent is only told to ask you first.
+- **In live mode, without Talaria Live**, what your agent does itself with `computer_use` goes through Hermes's own approvals: with
+  approvals off, nothing is asked. A `computer_use` program is refused there. In a script for Hermes's browser (`browser_exec`)
+  nothing holds these steps: the agent is only told to ask you first.
 - **Nobody there, no errand.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or another
   agent's helper is refused, whatever Hermes's approvals are set to. Other screen actions there follow Hermes's own settings.
 - **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard (not with approvals
-  off). The capsule asks you once a session and gives Hermes your answer (`set_approval_callback`); a yes lasts until the session
-  ends, and no answer is a no. Hermes's hard blocks and `approvals.deny` rules apply first. On the Mac, Talaria uses its own hands.
+  off). The capsule asks you once a session and gives Hermes your answer; a yes lasts until the session ends, and no answer is a no.
+  On the Mac, Talaria uses its own hands.
 - **Three things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
   site of its list (you can add yours to both), and to type a card number or an IBAN. One you copied yourself can still be pasted,
   and one given in pieces, box after box, is not recognised. On Windows and Linux, a page already open is recognised only by its
@@ -190,21 +183,17 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   you call Talaria.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
   from a Hermes conversation, with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live
-  conversation first shows every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Read
-  the card itself: a system notification shows only the tool's name, and Talaria goes by that name and those values. A call whose
-  name says it deletes, pays, shares or moves something, a change whose values say it deletes, or a call that carries a file, is
-  refused; a message whose values speak of deleting gets the card. Any write is refused too where the card would be cut (the
-  terminal, chat apps), or where Hermes would mask part of it (a phone number, a key) or answer it by itself (approvals off,
-  `/yolo`, a yes set for runs nobody watches).
-- **Every click is checked.** The control under it is identified first. Where Talaria can tell that a message is waiting (a mail, a
-  chat, a message box, a text it typed to be sent), a button that could send it waits for your yes, even with no name. Others with
-  no name are shown for three seconds (not with approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows
-  and Linux, a spot where nothing is known.
+  conversation first shows every value on Hermes's approval card, and "Always" covers that exact call only. Read the card itself: a
+  system notification shows only the tool's name. A call that says it deletes, pays, shares or moves something, or that carries a
+  file, is refused. So is any write where the card would be cut (the terminal, chat apps), or where Hermes would mask part of it (a
+  phone number, a key) or answer it by itself (approvals off, `/yolo`).
+- **Every click is checked.** The control under it is identified first. Where Talaria can tell that a message is waiting, a button
+  that could send it waits for your yes, even with no name. Other buttons with no name may be shown for three seconds first (not
+  with approvals off).
 - **It takes a page at its word.** Talaria knows a button by the name the page gives it. A badly made or dishonest page can show
   “Cancel” and call it “Send”: the question then says “Send”.
 - **You keep the controls.** Press <kbd>Esc</kbd>, say “stop” or press the shortcut again. On a Mac, simply take the mouse: what
-  needs it waits up to 15 seconds for you to finish, then gives up and asks you. Opening an app there, or pressing a named button
-  of its window, can leave your pointer alone; in a web page or a menu, the pointer moves.
+  needs it waits up to 15 seconds for you to finish, then asks you.
 - **What leaves your computer.** Nothing comes to us. A web search goes through Hermes.
   - To the model you chose, at each step: a picture of your screen, the controls of the window in front (on a Mac, also its title,
     what its fields hold, and the controls of an app you name), the names of your open apps, your request, the last ones with their
@@ -217,8 +206,7 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
   - A password app or a bank's page that Talaria recognises beside your window is taken out of the picture on a Mac; on Windows
     and Linux, no picture leaves while one is visible.
   - Asked from your window on a Mac: your voice stays on it, and your words go to the model. If they are about the window in front,
-    its picture goes too, with its app, its title, the names of the empty boxes of the whole page, even those you have to scroll
-    to, and of the few buttons Talaria may press there. When a question comes up at the top of the screen, the microphone opens by
+    its picture goes too, with its app, its title, and the names of the page's empty boxes and of the few buttons Talaria may press. When a question comes up at the top of the screen, the microphone opens by
     itself, ten seconds at most, for your “yes” or your “no”: this stays on your Mac too, and anything else is thrown away. It
     does not open while another app plays sound, nor when you cut the microphone.
   - Asked from your window on Windows and Linux: Hermes transcribes your voice, on this computer or online depending on its voice

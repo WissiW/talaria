@@ -1645,6 +1645,21 @@ enum SelfTest {
         wait(1)
         check("Lus, ils s'en vont", !look { behind.pill.testVisible() }, "")
 
+        // Off the screen, macOS would still have it drawn, sixty times a second, until the app closes.
+        func alive() -> Bool { look { behind.activity.phase == .live } }
+        func rests() -> Bool { for _ in 0..<40 where alive() { wait(0.05) }; return !alive() }
+        let away = rests()
+        let shows = look { () -> Bool in behind.note("Première"); return behind.activity.phase == .live }
+        wait(0.4)
+        let lasts = alive()
+        let leaving = look { () -> Bool in behind.tuck(); let still = behind.activity.phase == .live; behind.note("Rappelée"); return still }
+        wait(0.4)
+        let back = alive() && text() == "Rappelée"
+        look { behind.tuck() }
+        let again = rests()
+        check("Rangée, elle ne se dessine plus ; elle est vivante dès sa première image, aussi rappelée pendant qu'elle s'en va",
+              away && shows && lasts && leaving && back && again, "\(away), \(shows), \(lasts), \(leaving), \(back), \(again)")
+
         // What they asked for is ready at once: their words are read for a second (0.2 s here), not three.
         fresh()
         press(); hold(1); letGo(); look { ear.onEnd?(.words("quelle heure est-il")) }

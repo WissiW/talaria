@@ -161,7 +161,7 @@ final class Pill: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + (out ? 0.32 : 0.22)) {
             self.sliding = false
             guard self.showing == mine else { return }
-            if out { panel.alphaValue = 1; self.hang(exact: true) } else { panel.orderOut(nil) }
+            if out { panel.alphaValue = 1; self.hang(exact: true) } else { self.putAway(panel) }
         }
     }
 
@@ -521,6 +521,7 @@ final class Pill: NSObject, NSWindowDelegate {
     private func open() {
         showing += 1
         onScreen = true
+        if second { activity.phase = .live }  // alive from its first picture
         held = nil
         layout.rest()  // a new session: nothing the mouse or the keyboard opened before still holds
         let panel = self.panel ?? build()
@@ -555,8 +556,14 @@ final class Pill: NSObject, NSWindowDelegate {
         edge.glass(self, out: nil)
         if layout.top { return slide(panel, out: false) }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 0 }, completionHandler: {
-            if self.showing == mine { panel.orderOut(nil) }
+            if self.showing == mine { self.putAway(panel) }
         })
+    }
+
+    /// Off the screen, its sphere and its edge would still be drawn, sixty times a second. The first glass follows its session, over by then.
+    private func putAway(_ panel: NSPanel) {
+        panel.orderOut(nil)
+        if second { activity.phase = .idle }
     }
 
     func setState(_ text: String, paused: Bool = false) { Activity.main { $0.status = text; $0.paused = paused } }

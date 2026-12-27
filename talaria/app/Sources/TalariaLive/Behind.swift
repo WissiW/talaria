@@ -93,7 +93,6 @@ final class Behind {
 
     init(edge: NotchEdge = .shared) {
         self.edge = edge
-        activity.phase = .live
         pill = Pill(activity: activity, second: true, edge: edge)
         key.tell = { [weak self] step in self?.follow(step) }
         pill.onStop = { [weak self] in self?.stop() }

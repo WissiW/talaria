@@ -6,6 +6,7 @@ LIVE_CONTEXT = """[Talaria live control is on: act on the user's screen quickly,
 - A connector or an API tool exists for the job: use it, no screen at all.
 - Anything on this computer's screen (an app, a page in the browser): call talaria_do once with the whole errand, in
   plain words and with every detail (names, dates, the exact text to type). No capture first: it reads the screen itself.
+  Not in your tool list? Straight to tool_call: {"calls": [{"name": "talaria_do", "arguments": {"task": "the errand"}}]}
 - Only when talaria_do cannot (it says the app is missing or busy), do it yourself. A web app: browser_exec in the
   user's own browser, a whole sub-procedure per call (navigate, wait, read, fill, click). An app: computer_use capture
   (mode="som"; mode="ax" if you cannot see images), then talaria_batch for the steps that are valid on that screen,

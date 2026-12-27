@@ -112,6 +112,7 @@ from __future__ import annotations
 
 import base64
 import contextvars
+import copy
 import functools
 import ipaddress
 import itertools
@@ -3096,6 +3097,89 @@ def _written() -> int:
 
 BARE_QUESTION = 120   # characters: a longer answer that ends on a question is an answer, said as it is
 CLIENT_MAX_AGE_S = 600.0   # re-resolve Hermes's client (and its credential) after this long
+# Where a service reads its effort, and the boxes that hold it. The rest of what a Hermes profile adds (verbosity, tags, old thoughts
+# to keep) is not Talaria's to ask.
+EFFORT_FIELDS = ("reasoning_effort", "think", "thinkingLevel", "thinkingBudget", "thinking_level", "thinking_budget")
+EFFORT_BOXES = ("thinking_config", "thinkingConfig", "extra_body", "google")
+KEPT_THOUGHTS = 200   # calls, the latest: far more than one request makes
+USUAL_HOSTS = ("nousresearch.com", "openrouter.ai")
+KIMI_HOSTS = ("api.moonshot.", "api.kimi.com")
+PLAIN_HOSTS = ("api.openai.com", "api.x.ai")   # `reasoning_effort` in their documentation; Hermes's profiles have no word for it
+
+
+def _as_it_is(provider: str, url: str) -> bool:
+    """Nous and OpenRouter read the usual form themselves, for every model behind them."""
+    return provider in ("nous", "openrouter") or any(host in url for host in USUAL_HOSTS)
+
+
+def _wants_thoughts(client: Any, provider: str, model: str) -> bool:
+    """Does this service refuse (400) a reply that comes back without the thoughts written before it? DeepSeek, Kimi and MiMo do;
+    others refuse the field itself. Hermes keeps both lists. On Bedrock the same models get none: its documentation takes them out."""
+    url = str(getattr(client, "base_url", "") or "")
+    if type(client).__name__ == "BedrockAuxiliaryClient":
+        return False
+    try:
+        from agent.message_sanitization import reasoning_replay_route  # noqa: PLC0415
+        return not _as_it_is(provider, url) and bool(reasoning_replay_route("chat_completions", provider, model, url).pad)
+    except Exception:  # another Hermes
+        return False
+
+
+def _effort_only(said: Any) -> dict[str, Any]:
+    kept: dict[str, Any] = {}
+    for key, value in dict(said or {}).items():
+        if key in EFFORT_FIELDS:
+            kept[key] = value
+        elif key == "thinking" and value.get("type") == "disabled":   # never « enabled »: Talaria does not ask a model to think
+            kept[key] = {"type": "disabled"}
+        elif key in EFFORT_BOXES and (inner := _effort_only(value)):
+            kept[key] = inner
+    return kept
+
+
+def effort_fields(client: Any, provider: str, model: str, effort: str) -> dict[str, Any]:
+    """The fields of a request that set this effort on this service, in the words Hermes has for it (its provider profiles). A field a
+    service does not know is often dropped in silence, and the model then thinks at its own level, the longest on many. In doubt, and
+    with a Hermes that has no such profiles: the usual form, the one of Nous and OpenRouter."""
+    usual = {"extra_body": {"reasoning": {"effort": effort}}}
+    kind, url, off = type(client), str(getattr(client, "base_url", "") or ""), effort == "none"
+    if _as_it_is(provider, url):
+        return usual
+    asked = {"enabled": not off, "effort": effort}
+    try:
+        if off and kind.__name__ == "AnthropicAuxiliaryClient":   # it reads « none » alone as a medium effort
+            from agent.anthropic_adapter import _supports_adaptive_thinking, _thinking_kwargs  # noqa: PLC0415
+            adapts = _supports_adaptive_thinking(model)
+            if adapts and not _thinking_kwargs(asked, model, MAX_TOKENS):   # it always thinks: its lowest effort
+                return {"extra_body": {"reasoning": {"effort": "low"}}}
+            return {"extra_body": {"reasoning": asked}} if adapts or "claude" in model.lower() else usual
+        if kind.__module__.startswith("agent."):   # Hermes's own translators (ChatGPT, Claude, Bedrock) read the usual form
+            return usual
+        from providers import get_provider_profile  # noqa: PLC0415
+        profile = get_provider_profile(provider)
+        body, top = {}, {}
+        if profile is not None:
+            known = model.replace("glm-5.4", "glm-5.3")   # the same levels in Z.AI's documentation, a name Hermes does not have yet
+            body, top = profile.build_api_kwargs_extras(reasoning_config=asked, supports_reasoning=True, model=known, base_url=url,
+                                                        **({"lmstudio_reasoning_options": []} if provider == "lmstudio" else {}))
+            body = {**(profile.build_extra_body(model=model, base_url=url, reasoning_config=asked) or {}), **(body or {})}
+        if "reasoning" in body:
+            return usual
+        body, top = _effort_only(body), _effort_only(top)
+        kimi = any(host in url for host in KIMI_HOSTS)
+        if kimi and "k2" in model.lower():   # a switch, no levels
+            top = {}
+        elif "thinking" in body and (kimi or "kimi-k3" in model.lower()):   # K3 always thinks, and has no switch: its lowest effort
+            body, top = {}, {"reasoning_effort": "low"}
+        if not body and not top and any(host in url for host in PLAIN_HOSTS):
+            top = {"reasoning_effort": effort}
+        if top.get("reasoning_effort") == "default":   # for Groq, from the time it had no levels
+            top["reasoning_effort"] = effort
+        if body or top:
+            return {**top, **({"extra_body": body} if body else {})}
+    except Exception:  # another Hermes
+        pass
+    return usual
 
 
 def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float = 45.0,
@@ -3103,13 +3187,18 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                     effort: str = "") -> Callable[[list[dict[str, Any]], list[dict[str, Any]]], Any]:
     """A completion function on Hermes's own provider client (credentials resolved and kept by Hermes).
     Lazy: nothing is resolved until the first request; renewed after CLIENT_MAX_AGE_S or a refusal.
-    `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort; a model that refuses it is asked again
-    with low, then without."""
+    `effort` (Hermes's words: minimal, low, medium…) sets the reasoning effort, written the way this service reads it; a model
+    that refuses it is asked again with low, then without."""
     state: dict[str, Any] = {"client": None, "name": model, "at": 0.0, "effort": EFFORTS.get(effort, ""), "parallel": True,
-                             "cache": True, "require": True, "count": True}
+                             "cache": True, "require": True, "count": True, "wants": {}}
+    forms: dict[tuple[str, str], dict[str, Any]] = {}   # what each effort is written as: asked of Hermes once
+    refusals: list[dict[str, Any]] = []
+    thoughts: dict[str, str] = {}   # written before each call, by its id: for the services that want them back
 
-    def extra() -> dict[str, Any]:
-        return {"extra_body": {"reasoning": {"effort": state["effort"]}}} if state["effort"] else {}
+    def extra(made: Any, name: str, effort: str) -> dict[str, Any]:
+        if effort and (name, effort) not in forms:
+            forms[name, effort] = effort_fields(made, provider, name, effort)
+        return copy.deepcopy(forms[name, effort]) if effort else {}
 
     def cached(messages: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
         """Claude: the rules (~5-7k tokens, the same every turn) marked for its prompt cache, read again at a tenth of the
@@ -3120,17 +3209,47 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
             return messages
         return [{**first, "content": [{"type": "text", "text": first["content"], "cache_control": {"type": "ephemeral"}}]}, *messages[1:]]
 
+    def keep(message: Any, before: str = "") -> str:
+        """What the model has thought so far, kept under each call this message (or this piece of one) holds. Hermes's own translators
+        and Ollama call it `reasoning`."""
+        said = getattr(message, "reasoning_content", None) or getattr(message, "reasoning", None)
+        thought = before + (said if isinstance(said, str) else "")
+        for call in getattr(message, "tool_calls", None) or []:
+            if getattr(call, "id", None):
+                thoughts[call.id] = thought
+        while len(thoughts) > KEPT_THOUGHTS:
+            del thoughts[next(iter(thoughts))]
+        return thought
+
+    def heard(chunks: Any) -> Any:
+        thought = ""
+        for chunk in chunks:
+            for choice in (getattr(chunk, "choices", None) or [])[:1]:
+                thought = keep(getattr(choice, "delta", None), thought)
+            yield chunk
+
+    def returned(made: Any, name: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Every reply with the thoughts it came from, where the service wants them; one space where they are gone (an earlier request),
+        as Hermes does."""
+        if name not in state["wants"]:
+            state["wants"][name] = _wants_thoughts(made, provider, name)
+        if not state["wants"][name]:
+            return messages
+        return [{**m, "reasoning_content": next((thoughts[c["id"]] for c in m.get("tool_calls") or [] if thoughts.get(c["id"])), " ")}
+                if m.get("role") == "assistant" else m for m in messages]
+
     def create(made: Any, name: str, **kwargs: Any) -> Any:
         if kwargs["tool_choice"] == "required" and not state["require"]:
             kwargs.update(tool_choice="auto", messages=_in_words(kwargs["messages"]))
         plain = kwargs["messages"]
-        kwargs["messages"] = marked = cached(plain, name)
+        marked = cached(plain, name)
+        kwargs["messages"] = returned(made, name, marked)
         if state["parallel"] and kwargs.get("tools"):
             kwargs["parallel_tool_calls"] = True  # several actions in one reply: each turn saved is 1.5 to 2.5 s
         if state["count"] and kwargs.get("stream"):
             kwargs["stream_options"] = {"include_usage": True}
         try:
-            return made.chat.completions.create(model=name, **kwargs, **extra())
+            return made.chat.completions.create(model=name, **kwargs, **extra(made, name, state["effort"]))
         except Exception as exc:
             status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
             text = str(exc).lower()
@@ -3151,9 +3270,15 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 state["parallel"] = False  # this provider refuses it: never send it again
                 kwargs.pop("parallel_tool_calls", None)
                 return create(made, name, **kwargs)
-            if refused and state["effort"] and any(word in text for word in ("reason", "effort", "thinking")):
-                # Not a level of this model: its lowest one, for without any it takes its own, often its slowest. Then none.
-                state["effort"] = "low" if state["effort"] != "low" else ""
+            if refused and state["wants"].get(name) and "reasoning_content" in text and "must be passed" not in text:
+                state["wants"][name] = False  # a strict gateway in front of such a model does not know the field: never send it again
+                return create(made, name, **kwargs)
+            if refused and state["effort"] and any(word in text for word in ("reason", "effort", "think")):
+                # Not a level of this model: its lowest one, for without any it takes its own, often its slowest. Then none. OpenAI
+                # asks for « none » by name, where some models run tools at that level only. Never the same words twice.
+                refusals.append(extra(made, name, state["effort"]))
+                lower = "none" if "effort to 'none'" in text else "low"
+                state["effort"] = lower if extra(made, name, lower) not in refusals else ""
                 return create(made, name, **kwargs)
             raise
 
@@ -3179,7 +3304,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
         """Resolve the client and open its connection now (a free model list), so the first request of a
         session does not pay for them."""
         try:
-            made, _name = client()
+            made, name = client()
+            extra(made, name, state["effort"])   # some of Hermes's profiles read a catalogue
             made.models.list()
         except Exception:
             pass
@@ -3192,6 +3318,8 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                 response = create(made, name, messages=messages, tools=tools,
                                   tool_choice=choice, max_tokens=MAX_TOKENS, timeout=timeout)
                 message = response.choices[0].message
+                if state["wants"].get(name):
+                    keep(message)
                 try:  # why it ended, and the tokens it cost, for the trace (MODÈLE): what was sent, what came from the cache
                     message._talaria_stop = _stop(response.choices[0])
                     message._talaria_usage = _usage(getattr(response, "usage", None))
@@ -3236,10 +3364,14 @@ def hermes_complete(model: str, provider: str = DEFAULT_PROVIDER, timeout: float
                     made, name = client(fresh=True)
                     chunks = create(made, name, messages=messages, tools=tools, tool_choice=choice,
                                     max_tokens=MAX_TOKENS, timeout=timeout, stream=True)
+                wants = state["wants"].get(name)
                 if getattr(chunks, "choices", None):
+                    if wants:
+                        keep(chunks.choices[0].message)
                     found = _whole_reply(chunks)
                 else:
-                    found = _stream_calls(itertools.takewhile(lambda _: state["items"] is items, chunks))
+                    pieces = itertools.takewhile(lambda _: state["items"] is items, chunks)
+                    found = _stream_calls(heard(pieces) if wants else pieces)
                 for item in found:
                     items.put(item)
                 items.put(None)

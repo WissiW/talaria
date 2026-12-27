@@ -57,7 +57,8 @@ T: dict[str, dict[str, Any]] = {
         full="a fond|au maximum|au max|maximum|max", half="a la moitie|a moitie", to="a|sur|jusqu a", by="de",
         state=dict(be="est", it_is="c est|il est|elle est", down="trop fort|trop forte|vraiment trop fort|super fort|trop haut|trop eleve", down_small="un peu fort|un peu forte|un peu trop fort|un peu trop forte",
                    down_big="beaucoup trop fort|beaucoup trop forte", up="trop bas|trop basse|trop faible|pas assez fort", up_small="un peu bas|un peu basse|un peu faible|un peu trop bas"),
-        more="encore|encore plus|davantage", once_more="de nouveau|encore une fois", never="desactive[rsz]? (?:le )?coupe[rsz]?|systeme son",
+        more="encore|encore plus|davantage", once_more="de nouveau|encore une fois", never="desactive[rsz]? (?:le )?coupe[rsz]?|systeme son|son volume"
+              "|(?:baisse|diminue|reduis|monte|remonte|augmente|coupe|eteins|arrete|desactive|reactive|active|allume|remets|mets)[rsz]? son",   # « baisse son… prix »
         open="ouvre|ouvres|ouvrez|ouvrir|rouvre|rouvrir", start="lance|lances|lancez|lancer|demarre|demarres|demarrer", goes="va sur|vas sur|aller sur|va dans|vas dans|aller dans|emmene moi sur|emmene moi dans",
         shown="mail|courrier|apercu", settings="reglages|parametres|reglages systeme|parametres systeme|preferences systeme"),
     "en": dict(
@@ -142,6 +143,8 @@ GOOD = ("c est bon|c est bien|c est mieux|c est bien mieux|c est beaucoup mieux|
         "|asi|asi esta bien|esta bien|muy bien|ya esta|mejor|mucho mejor|passt|das passt|das reicht|so ist gut|so ist es gut|sehr gut|besser|viel besser")
 PLEASE = "s il te plait|s il vous plait|stp|svp|please|por favor|porfa|bitte"
 YES = "oui|ouais|ok|okay|d accord|vas y|yes|yeah|yep|sure|go ahead|si|vale|claro|venga|ja|klar|genau|bien sur"
+CONDITION = re.compile(r"\W*si\W+\w", re.I)   # « si Paul appelle », without the accent of « sí, envíalo »
+LATER_ON = "ensuite|luego"                   # alone, they say when: « baja el volumen… luego »
 JOIN = "et|puis|et puis|ensuite|and|then|and then|y|luego|y luego|und|dann|und dann"
 
 # Where something is, for place(). Folded too, so « où » reads as « ou » (or): it counts only just before or after its verb. What each row is:
@@ -633,6 +636,8 @@ def later(first: str, gesture: Optional[Gesture], new: str, language: str = "fr"
     other = ("new", own) if own else ("", None)
     if not gesture or since > max(AGAIN, near):
         return other
+    if since <= near and (CONDITION.match(new) or fold(new) in _split(LATER_ON)):
+        return "rest", None
     code = _read(first, language)[1]
     code = code if code in T else "en"
     t, close = T[code], since <= near
@@ -714,7 +719,9 @@ def _once_more(gesture: Gesture, words: str, code: str, bare: bool) -> Optional[
 
 
 def _other_number(gesture: Gesture, words: str, code: str, corrected: bool) -> Optional[Gesture]:
-    """« Non, 40 » after « à 30 », « cinq » after « à vingt »."""
+    """« Non, 40 » after « à 30 », « cinq » after « à vingt ». « Coupe le son », « à 20 »: a level, or a time?"""
+    if "act" in gesture and not corrected:
+        return None
     tags = [tag for tag in _tags(words, code) or [] if tag[0] not in _NOTHING]
     kinds = [kind for kind, _, _ in tags]
     if kinds.count("number") != 1 or set(kinds) - {"number", "percent", "to", "by"}:

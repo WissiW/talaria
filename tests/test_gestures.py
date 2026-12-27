@@ -183,6 +183,7 @@ Mach jetzt Pause|Mach bitte Pause|Mach schnell Pause|Mach bitte mal Pause|Machst
 le plus fort|la plus forte|Le moins fort.|le son le plus fort|La musique la plus forte|mets le son le plus fort|the louder|the quieter|der lauter|den leiser|lauter Musik|leiser Ton|Ein hoher Ton|louder music
 le volume maximum|the maximum volume|the full volume|el volumen máximo|die volle Lautstärke|die halbe Lautstärke|le volume 30|The volume 30|el volumen 30|die Lautstärke 30
 on the sound|off the sound|on the volume|ein Ton|an dem Ton|aus dem Ton|an der Lautstärke|désactive couper le son|Désactiver le coupe-son|turn off the sound system|the sound system is too loud|coupe le système son
+Son volume est trop fort|baisse son volume|Coupe son son|Baisse son
 turn the volume down at eleven|crank the volume to eleven|Baja el volumen a las once|Baja el volumen a las doce|baja el volumen a las 20|sube el volumen a las doce|baja el volumen en 30
 dreh um elf den Ton leiser|Kannst du um zwölf die Lautstärke runterdrehen?|Tu coupes le son|Turn that song off|coupe cette vidéo
 Mach Musik an|anhalten|stell den Ton ein|stell den Ton um|Das ist zu laut|Musik aus dem Film|Ton aus dem Video|Öffne Notizen nicht|öffne die Notizen vom Meeting|letztes Lied|Nächste Seite|Schalte das Mikrofon stumm|nicht so laut|mach die Musik nicht aus|Lautstärke 5
@@ -318,6 +319,8 @@ def test_a_language_without_a_table_and_strange_texts():
 
 # Words said just after a gesture: what they make of it. The gesture is the one to do now, from the value before for « change ».
 LATER = [
+    ("fr", "baisse le son", "si Paul appelle", "rest", None), ("es", "baja el volumen", "si llaman", "rest", None), ("es", "baja el volumen", "luego", "rest", None), ("fr", "coupe le son", "ensuite", "rest", None),
+    ("fr", "coupe le son", "à 20", "rest", None), ("fr", "coupe le son", "non, à 20", "change", to(20)), ("fr", "remets le son", "à 20", "change", to(20)), ("es", "baja el volumen", "sí, envíalo", "", None),
     ("fr", "baisse le son", "s'il te plaît", "nothing", None), ("fr", "baisse le son", "merci", "nothing", None), ("fr", "baisse le son", "de l'ordinateur", "nothing", None),
     ("fr", "baisse le son", "encore", "again", DOWN), ("fr", "baisse le son", "encore plus bas", "again", DOWN), ("fr", "baisse le son", "baisse encore", "again", DOWN),
     ("fr", "baisse le son", "encore un peu", "again", A_BIT_DOWN), ("fr", "baisse le son", "encore moins fort", "again", DOWN), ("fr", "baisse le son", "plus bas", "again", DOWN),

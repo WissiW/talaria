@@ -11174,13 +11174,6 @@ enum SelfTest {
         session.testHear("baisser le son")
         pause(0.8)
         check("La fin d'une demande coupée en deux n'est pas un geste", moves().isEmpty && asks() == ["Écris le long mot à Paul de", "baisser le son"], state())
-        pause(4.5)
-        level(50)
-        session.testHear("Écris à Paul")
-        pause(1.4)
-        session.testHear("baisse le son")
-        pause(0.8)
-        check("« Écris à Paul », puis « baisse le son » : c'est peut-être le texte, au modèle", moves().isEmpty && asks() == ["Écris à Paul", "baisse le son"], state())
 
         // 5. What waits on screen comes first.
         pause(4.5)

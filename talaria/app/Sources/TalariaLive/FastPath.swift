@@ -434,17 +434,6 @@ enum FastPath {
         " \(Snapper.normalize(utterance)) ".range(of: " (le|la|les|l|the) \(NSRegularExpression.escapedPattern(for: name)) ", options: .regularExpression) != nil
     }
 
-    /// « Écris à Paul », « dis-lui », « traduis »: what comes next is their text, maybe, whatever it seems to ask (« baisse le son »).
-    static func takesText(_ utterance: String) -> Bool {
-        let words = strip(" " + Snapper.normalize(utterance) + " ").split(separator: " ").map(String.init)
-        return words.first { !["et", "puis", "and", "then", "y", "und", "dann"].contains($0) }.map(givesText.contains) ?? false
-    }
-    private static let givesText: Set<String> = [
-        "ecris", "ecrire", "ecrivez", "dis", "dire", "dites", "reponds", "repondre", "envoie", "envoyer", "note", "noter", "tape", "taper", "ajoute", "ajouter", "traduis", "traduire", "cherche", "chercher", "dicte", "demande", "demander",
-        "write", "tell", "say", "reply", "answer", "send", "type", "add", "translate", "search", "ask", "text",
-        "escribe", "escribir", "escribele", "di", "dile", "decir", "responde", "responder", "envia", "enviar", "manda", "mandale", "anota", "traduce", "busca", "pregunta", "preguntale",
-        "schreib", "schreibe", "schreiben", "sag", "sage", "sagen", "antworte", "antworten", "schick", "schicke", "schicken", "sende", "notiere", "tippe", "ubersetze", "such", "suche", "frag", "frage"]
-
     /// « Clique pas sur Envoyer », « ouvre plus Safari »: told not to. « Clique sur Ne pas enregistrer » names a button.
     private static let toldNotTo = "^(ouvre|lance|demarre|clique|appuie) (surtout|pas|jamais|plus|rien)( |$)"
     /// Said after the name, the user is changing their mind: « Ouvre Notes, non, plutôt Safari ».

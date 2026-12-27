@@ -1624,7 +1624,7 @@ final class SessionController {
             var words = FastPath.cleaned(self.utterance)
             let own = self.ownWords
             self.utterance = ""
-            let step = current == id && !self.stopRequested && firstHalf.map(FastPath.takesText) != true ? self.everyday(own, delegation: id) : nil
+            let step = current == id && !self.stopRequested ? self.everyday(own, delegation: id) : nil
             if case .done(let after)? = step {   // nothing to start
                 self.activeTask = nil
                 if self.utteranceOwner == id { self.utteranceOwner = nil }
@@ -2759,7 +2759,7 @@ final class SessionController {
         guard ticket == lateFlush, !lateWords.isEmpty else { talk.unlock(); return }
         var words = FastPath.cleaned(lateWords)
         lateWords = ""
-        let unfinished = activeTask.map { let start = specWords[$0] ?? taskWords; return FastPath.looksUnfinished(start) || FastPath.takesText(start) } ?? false   // « Écris à Paul… baisse le son »
+        let unfinished = activeTask.map { FastPath.looksUnfinished(specWords[$0] ?? taskWords) } ?? false   // « Écris à Paul de… baisser le son »
         let step = unfinished ? nil : everyday(words)
         if case .done(let after)? = step { talk.unlock(); after(); return }
         if case .whole(let all)? = step { putBack(); words = all }

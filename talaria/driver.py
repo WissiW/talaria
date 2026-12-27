@@ -737,7 +737,9 @@ def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platfor
     if platform == "darwin" or not own:
         return policy
     signed = {*own, *map(_of_an_app, own)}
-    _APPS_FAILED.pop(platform, None)   # a protection is worth asking again at once
+    if not _APP_CACHE.get(platform):   # a protection is worth asking again at once, once the listing under way has ended
+        with _APPS_ONCE:
+            _APPS_FAILED.pop(platform, None)
     programs = {*map(program, signed)}.union(*(_programs(_cached_apps(platform).get(fold(name), "")) for name in own))
     return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 

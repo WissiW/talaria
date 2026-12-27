@@ -863,6 +863,23 @@ def test_a_protected_app_is_looked_for_again_even_after_a_failed_listing(start_m
     assert mine().app_blocked("darkroom", running=True) and start_menu.asked == 2
 
 
+def test_a_protection_added_during_a_listing_that_fails_asks_for_another(start_menu):
+    from talaria import driver as drv
+    begun, given, got = threading.Event(), threading.Event(), []
+    start_menu.apps, apps = {}, {"photos": "Contoso.Darkroom!App"}
+    start_menu.wait = lambda: (begun.set(), given.wait(5)) if start_menu.asked == 1 else start_menu.apps.update(apps)
+    mine = lambda: got.append(drv.their_policy(lambda key, default: ["Photos"] if key == "blocked_apps" else default, "win32"))  # noqa: E731
+    asking = [threading.Thread(target=one) for one in (lambda: drv._cached_apps("win32"), mine)]
+    asking[0].start()
+    assert begun.wait(5)
+    asking[1].start()
+    time.sleep(0.05)   # it waits for that listing too
+    given.set()
+    for one in asking:
+        one.join(5)
+    assert got[0].app_blocked("darkroom", running=True) and start_menu.asked == 2
+
+
 def test_control_polling_skips_snaps_and_preserves_display_extent():
     hands = Hands()
     snaps = 0

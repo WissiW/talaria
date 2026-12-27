@@ -8,6 +8,7 @@ What changes for the person using Talaria, version by version. Dates are when th
   Groq, Cerebras, Fireworks, LM Studio and custom providers: many of them ignored it and thought at their usual length. “None” stops
   the thinking where the service allows it, and asks for the shortest elsewhere. Nothing changes with Nous and OpenRouter.
 - DeepSeek and Kimi: Talaria now sends back what these services ask for between two steps, so a request can go on to its end.
+- These services were tried on stand-ins that follow their documentation, not on the real ones yet: if one misbehaves, an issue is welcome.
 - Hermes sees at once that what is to be done on the screen goes to Talaria, and how to ask for it.
 - Windows: a text of several lines is pasted without the wait there was before.
 - Mac: in a window with a long list, what comes after the list is found, and made ready sooner while you hold the key.

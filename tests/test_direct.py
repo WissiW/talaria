@@ -477,6 +477,58 @@ def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
     assert all("more" not in mac.ask(n, words) for n, words in enumerate(("ouvre YouTube", "ouvre Google Maps", "ouvre les réglages", "baisse le son"), 2))
 
 
+def test_mac_explicit_annule_waits_for_again_and_later_requests_or_fast_commands_forget_the_sound(app, monkeypatch):
+    real, late = time.monotonic, [0.0]
+    monkeypatch.setattr(brain.time, "monotonic", lambda: real() + late[0])
+    device = Device(50)
+    mac = app(device, [reply("Le mail est prêt.")])
+    mac.ask(1, "coupe le son")
+    mac.do(1)
+    late[0] += gestures.NEAR + 2.0   # 4.5 s: past NEAR (2.5 s), inside AGAIN (10 s)
+    assert mac.ask(2, "non")["then"] == ""
+    assert mac.ask(3, "annule")["then"] == "undo"
+    assert mac.do(3, undo=True) == told(3, "Son : 50 %", 0, 50)
+    # A local fast command (remember without gesture=True) forgets the prior sound gesture
+    mac.ask(4, "baisse le son")
+    mac.do(4)
+    mac.send("remember", text="Colle", outcome="Collé.")
+    late[0] += gestures.NEAR + 2.0
+    assert mac.ask(5, "annule")["then"] == ""
+    # A gesture=True history entry does not forget the sound gesture
+    mac.ask(6, "baisse le son")
+    mac.do(6)
+    mac.send("remember", gesture=True, text="baisse le son", outcome="Son : 26 %")
+    assert mac.ask(7, "annule")["then"] == "undo"
+    # Starting a foreground task forgets any prior gesture
+    assert mac.task("t1", "Prépare le mail")["text"] == "Le mail est prêt."
+    assert mac.ask(8, "annule")["then"] == ""
+    assert device.points == 26
+
+
+def test_mac_queued_task_never_forgets_a_newer_gesture_or_strands_its_capped_raise(app, monkeypatch):
+    from talaria import commands
+    paused, resume = threading.Event(), threading.Event()
+    device = Device(5)
+    mac = app(device, [reply("Le mail est prêt.")])
+    real_mode = commands.approvals_mode
+
+    def slow_mode():
+        paused.set()
+        resume.wait(5)
+        return real_mode()
+    monkeypatch.setattr(commands, "approvals_mode", slow_mode)
+    mac.send("task", id="t1", text="Prépare le mail")
+    assert paused.wait(2)
+    # Gesture arrives after t1 was queued, while t1 is still paused in worker setup
+    mac.ask(1, "mets le son à fond")
+    assert mac.do(1) == told(1, "Son : 30 %", 5, 30, cut=True)
+    resume.set()
+    assert mac.wait("done")["text"] == "Le mail est prêt."
+    # The newer gesture must still belong to this turn and finish its raise on free=True
+    assert mac.do(1, free=True) == told(1, "Son : 100 %", 5, 100)
+    assert mac.ask(2, "annule")["then"] == "undo"
+
+
 # ── An app from before, and the model's own tool ─────────────────────────────
 
 def test_an_app_that_never_asks_sees_no_change(app, monkeypatch):
@@ -690,3 +742,38 @@ def test_a_sound_at_the_end_of_a_request_that_wrote_in_the_memory_closes_it_agai
     talks.said, talks.saved = "Retiens que je préfère le train et baisse le son", True
     talks._remember(talks.said, "Son : 38 %", gesture=True)
     assert talks.served == len(talks.said) and not talks.saved, "the next request has no right to write in it"
+
+
+def test_a_new_session_forgets_the_previous_sessions_sound_gesture(app):
+    for follow_up in ("encore", "annule", "bonjour"):
+        device, hands = Device(50), Hands()
+        pc = app(device, [reply("Réponse modèle.")], hands)
+        assert pc.task("d1", "baisse le son", session=1) == {"type": "done", "id": "d1", "text": "Son : 38 %", "quiet": True}
+        assert pc.task("d2", follow_up, session=2) == {"type": "done", "id": "d2", "text": "Réponse modèle."}
+        assert device.points == 38 and hands.looks == 1, f"{follow_up!r} must not act on session 1's gesture"
+    # Sentence-continuation (own=False) in a new session must not undo session 1 or prepend its words
+    device, hands = Device(50), Hands()
+    pc = app(device, [reply("Réponse modèle.")], hands)
+    assert pc.task("d1", "baisse le son", session=1)["text"] == "Son : 38 %"
+    assert pc.task("d2", "ce soir", own=False, session=2)["text"] == "Réponse modèle."
+    assert device.points == 38 and hands.looks == 1 and pc.seen[-1][-1]["content"][0]["text"] == "ce soir"
+    # Model-driven set_sound in session 1 is also forgotten on session 2
+    device, hands = Device(50), Hands()
+    pc = app(device, [reply("", call("set_sound", by=-12)), reply("Réponse modèle.")], hands)
+    assert pc.task("d1", "la musique me casse les oreilles", session=1)["text"] == "Son : 38 %"
+    assert pc.task("d2", "annule", session=2)["text"] == "Réponse modèle."
+    assert device.points == 38 and hands.looks == 2
+    # Same session still handles follow-ups as before
+    device, hands = Device(50), Hands()
+    pc = app(device, [], hands)
+    assert pc.task("d1", "baisse le son", session=1)["text"] == "Son : 38 %"
+    assert pc.task("d2", "encore", session=1)["text"] == "Son : 26 %"
+    assert device.points == 26 and hands.looks == 0
+
+
+def test_dictated_encore_with_question_mark_repeats_the_gesture_even_when_marked_own(app):
+    device, hands = Device(50), Hands()
+    pc = app(device, [], hands)
+    assert pc.task("d1", "Baisse le son un peu.", session=1) == {"type": "done", "id": "d1", "text": "Son : 44 %", "quiet": True}
+    assert pc.task("d2", "Encore?", own=True, session=1) == {"type": "done", "id": "d2", "text": "Son : 38 %", "quiet": True}
+    assert device.points == 38 and hands.looks == 0 and pc.seen == []

@@ -3839,6 +3839,8 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 continue
             kind = message.get("type")
             if kind in ("task", "remember", "fresh"):
+                if driver is None and (kind == "task" and not message.get("behind") or kind == "remember" and not message.get("gesture")):
+                    direct._forget()   # on the Mac, a new foreground request or fast command takes over from any earlier gesture
                 tasks.put(message)
             elif kind == "snap":
                 snaps.put(message)
@@ -4074,6 +4076,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:
                     driver.new_session()
+                    direct._forget()
                 voice["session"] = task["session"]
             driver.quotes = bool(task.get("sends"))
             driver.person(task.get("idle"), errand=bool(task.get("errand")))

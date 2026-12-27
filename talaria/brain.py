@@ -75,14 +75,14 @@ question. Its "done" has "gesture": "done", or "same" when it was so already, an
 says it. In the task, "after": true: nothing else was asked since the sound, « encore » and « annule » may speak of it. "beside": true: if it is not the
 sound it is not begun, but "done" with "needs": "turn".
     A "results" message may carry "note": the user took over the mouse or keyboard mid-turn, replan.
-    brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model
+    brain → app   {"type": "ready", "model", "engine", "guard", "gestures"} once, at start; "gestures": what is done without the model.
+                  An opening is told apart, "opens": true: an app of 0.18 would do it without a look at what the screen shows
 
 Everyday gestures, done without the model (gestures.py: the words; sound.py: the volume). The Mac app asks as the words come, and decides
 when; a task that runs goes on. "n" is the app's own number for the words it asks about:
     app → brain   {"type": "gesture", "n", "text"}             what these words ask for; nothing is done yet
-    brain → app   {"type": "gesture", "n", "gesture", "then", "more"?}  at once. "gesture": gestures.parse, or null; "then": what they
-                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since);
-                  "more": a known site's name begins with this one (« Google », « Google Maps »): the rest may still come
+    brain → app   {"type": "gesture", "n", "gesture", "then"}  at once. "gesture": gestures.parse, or null; "then": what they
+                  do to the gesture just before, "" or gestures.later's word ("nothing" too when only a full stop has come since)
     app → brain   {"type": "gesture_do", "n", "free"?}         do it. Not "free", a raise stops 25 points higher; the same again with
                   "free", once the voice has handed over that sentence, finishes it. With "undo": put the last one back
     brain → app   {"type": "gesture_said", "n", "kind", "show", "say", "from"?, "to"?, "cut"?}  "kind": done, same, cannot, failed;
@@ -2832,7 +2832,8 @@ class Direct:
                  handed: bool = False):
         self.sound, self.send, self.keep = sound, send, keep
         self.handed = handed   # Windows and Linux: the words come here once the voice has handed them over
-        self.kinds = tuple(kind for kind in gestures.PROVEN.get(sys.platform, ()) if kind != "sound" or sound)
+        # What opens is the Mac app's to do, never this brain's own hands.
+        self.kinds = tuple(kind for kind in gestures.PROVEN.get(sys.platform, ()) if (sound if kind == "sound" else kind != "open" or not handed))
         self.known = handed    # the app knows what a gesture is
         self.asked: dict[str, tuple[str, str, Optional[dict[str, Any]]]] = {}   # n → the words, `then`, the gesture
         self.last: Optional[_Done] = None
@@ -2989,9 +2990,7 @@ class Direct:
         self.asked[n] = (text, then, gesture)
         if len(self.asked) > 100:   # one for each piece of a sentence
             del self.asked[next(iter(self.asked))]
-        name = (gesture.get("names") or [""])[0] if gesture else ""
-        more = bool(name) and any(site.startswith(name + " ") for site in gestures.SITES)
-        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then, **({"more": True} if more else {})})
+        self.send({"type": "gesture", "n": message.get("n"), "gesture": gesture, "then": then})
 
     def order(self, message: dict[str, Any]) -> None:
         """Do it, finish it, or put the last one back. Answered once the sound was read again."""
@@ -3861,7 +3860,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
 
     def ready(about: dict[str, Any], works: bool = False) -> None:
-        send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": list(direct.kinds), "names": gestures.known(),
+        send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds, "names": gestures.known(),
               "tickets": True, "journals": True, "fresh": born == _written() and time.time() - since < LIVES_S and not works, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
     ready(about)
 

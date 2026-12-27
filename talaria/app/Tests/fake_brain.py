@@ -307,7 +307,7 @@ def finish(results):
 
 
 ready = {"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {}, "fresh": True,
-         **({"gestures": list(direct.kinds)} if direct else {})}
+         **({"gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds} if direct else {})}
 send(ready)
 for raw in sys.stdin:
     try:

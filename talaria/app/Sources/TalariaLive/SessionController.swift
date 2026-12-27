@@ -1691,14 +1691,14 @@ final class SessionController {
     /// What the words open on this Mac: an app of that very name, a known site, the settings.
     private struct Opening {
         let command: FastCommand
-        let sure: Bool                    // nothing else begins with that name: no need to wait for the rest
-        var called: [String] = []         // said with its article (« les photos »): what the window shows, perhaps
-        var near = ""                     // no app has the name as it was heard: any control that has the word comes first (« Appels (3) »)
+        var called: [String] = []         // the names of the app: what the window shows, perhaps (« Photos »)
+        var near: [String] = []           // the same, for any control that has the word (« Suivez-nous sur Instagram », « Appels (3) »)
+        var before = false                // the brain did not find it, and the app opened it already without the brain
 
         /// What they said may be this control.
         func means(_ label: String) -> Bool {
             let name = Snapper.normalize(label)
-            return called.contains(name) || !near.isEmpty && " \(name) ".contains(" \(near) ")
+            return called.contains(name) || near.contains { " \(name) ".contains(" \($0) ") }
         }
     }
     private struct Gesture {
@@ -1738,25 +1738,34 @@ final class SessionController {
     }
 
     /// What the brain understands without the model. Under talk.
-    private func offers(_ kind: String) -> Bool { (brainInfo?["gestures"] as? [String])?.contains(kind) == true }
+    private func offers(_ kind: String) -> Bool { kind == "open" ? brainInfo?["opens"] as? Bool == true : (brainInfo?["gestures"] as? [String])?.contains(kind) == true }
 
-    /// The brain gives the names; what has one of them here? Nil: the model looks for it.
-    private func opening(_ message: [String: Any]) -> Opening? {
-        guard let gesture = message["gesture"] as? [String: Any], gesture["do"] as? String == "open" else { return nil }
-        if let page = gesture["settings"] as? String { return Opening(command: .settings(page), sure: !page.isEmpty) }   // « les réglages… du son »
-        guard let names = gesture["names"] as? [String], let said = names.first else { return nil }
-        let apps = AppFinder.openable(), called = gesture["article"] as? Bool == true ? names : []
-        let sure = message["more"] as? Bool != true && !apps.contains { let name = Snapper.normalize($0.0); return name != said && name.hasPrefix(said) }
+    /// The brain gives the names; what has one of them here? Nil: the model looks for it. `words`: said in a conversation. There, what the app
+    /// opened before the brain understood these still opens (« ouvre Spotify, par exemple », a name heard wrong), but no more by a loose match.
+    private func opening(_ message: [String: Any], in words: String? = nil) -> Opening? {
+        let gesture = message["gesture"] as? [String: Any] ?? [:], names = gesture["names"] as? [String] ?? [], article = gesture["article"] as? Bool == true
+        var direct: String?   // what the app understood by itself
+        if let words, case .open(let name)? = FastPath.parse(words) { direct = name }
+        lazy var apps = AppFinder.openable()
+        if let page = gesture["settings"] as? String {
+            // « Va dans les réglages »: those of the app in front, perhaps. « Les réglages système » are the Mac's.
+            if page.isEmpty, direct == nil, let words, Snapper.normalize(words).range(of: "s[iy]stem", options: .regularExpression) == nil { return nil }
+            return Opening(command: .settings(page), near: ["reglages", "parametres", "preferences", "settings", "ajustes", "configuracion", "einstellungen"])
+        }
         if let found = AppFinder.exact(names, among: apps) {
-            if !called.isEmpty, AppFinder.same(Inspector.frontApp(), found.url) { return nil }   // « les photos » of the app in front
-            return Opening(command: .open(found.name), sure: sure, called: called)
+            if article, AppFinder.same(Inspector.frontApp(), found.url) { return nil }   // « les photos » of the app in front
+            return Opening(command: .open(found.name), called: names)
         }
-        guard let address = gesture["url"] as? String, !address.isEmpty else {
-            guard names.count == 1, called.isEmpty, let found = AppFinder.near(said, open: openApps(), among: apps) else { return nil }
-            return Opening(command: .open(found.name), sure: false, near: said)
+        if let direct, let found = AppFinder.exact([direct], among: apps) { return Opening(command: .open(found.name), called: [direct], before: true) }
+        guard let said = names.first else { return nil }
+        if let address = gesture["url"] as? String, !address.isEmpty {
+            let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
+            return Opening(command: .site(title, address), near: [said])
         }
-        let title = ["youtube": "YouTube", "linkedin": "LinkedIn", "github": "GitHub", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp"][said] ?? said.capitalized
-        return Opening(command: .site(title, address), sure: sure, called: called)
+        guard names.count == 1, !article else { return nil }   // a name of the table is known, and « la porte » is a thing
+        guard let words else { return AppFinder.near(said, open: openApps(), among: apps).map { Opening(command: .open($0.name)) } }
+        guard direct != nil, let found = heard(said, in: words, or: []), found.sure else { return nil }
+        return Opening(command: .open(found.name), near: [said], before: true)
     }
 
     /// What this gesture opens on this Mac, if anything.
@@ -1771,14 +1780,15 @@ final class SessionController {
     }
 
     /// The simple command in these words, with the number of the gesture when it is an opening the brain understood. A brain that offers
-    /// them is the only one to: a loose match of the name would open what the exact one refused. Under talk.
-    private func simple(_ words: String) -> (command: FastCommand, n: Int?)? {
+    /// them is the only one to: a loose match of the name would open what the exact one refused. Under talk. `typed`: the window was not read
+    /// while they spoke; `unseen` is then for runFast, that reads it first.
+    private func simple(_ words: String, typed: Bool = false) -> (command: FastCommand, n: Int?, unseen: Opening?)? {
         let asked = offers("open")
         if asked, let heard = meaning, heard.text == words, !heard.over, !waitsForWords, let opening = heard.opening,
-           !elements.controls.contains(where: { opening.means($0.label) }) { return (opening.command, heard.n) }
+           typed || !elements.controls.contains(where: { opening.means($0.label) }) { return (opening.command, opening.before ? nil : heard.n, typed ? opening : nil) }
         guard let command = FastPath.parse(words) else { return nil }
         if asked, case .open = command { return nil }
-        return (command, nil)
+        return (command, nil, nil)
     }
 
     /// Does what these words ask of the sound. Nil: they are for the usual path. Under talk. `delegation`: the voice has handed them
@@ -1974,9 +1984,9 @@ final class SessionController {
         case nil: if before == nil { (text, picked) = answering(said) }
         }
         let id = typedID()
-        talk.lock(); let start = simple(text); talk.unlock()
+        talk.lock(); let start = simple(text, typed: true); talk.unlock()
         if !picked, Settings.shared.data.fastPath, let start, start.command != .stop {
-            runFast(start.command, words: text, id: id, n: start.n)
+            runFast(start.command, words: text, id: id, n: start.n, unseen: start.unseen)
             return
         }
         actions.async { if !self.given || self.guarded(id) { self.sendTask(id: id, text: text, before: before) } }
@@ -2140,7 +2150,7 @@ final class SessionController {
     /// The user paused: start the request now. A simple command runs at once; anything else goes to the brain,
     /// which acts at once on an order ("ouvre…", "clique…") and, for other words, only once GPT-Live delegates
     /// them (small talk never moves the mouse).
-    /// `early`: for the sound, and an opening nothing can follow.
+    /// `early`: for the sound alone. What opens would come over the end of a sentence: it waits as any request does.
     private func endpoint(_ ticket: Int, force: Bool = false, early: Bool = false) {
         guard useGPT, phase == .live, !stopRequested else { return }
         let data = Settings.shared.data
@@ -2163,12 +2173,12 @@ final class SessionController {
             return
         }
         if own != words, simple(own) != nil || FastPath.stopsAgent(own) { words = own }
+        if early { talk.unlock(); return }
         let opens = simple(words)?.n != nil
-        if early, !opens || meaning?.opening?.sure != true { talk.unlock(); return }
         // The words paused but the microphone still hears the user (a long word, a breath): a little more.
         if !force, Date().timeIntervalSince(micLoudAt) < 0.3, quiet < 1.2 {
             talk.unlock()
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket, early: early) }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { self.endpoint(ticket) }
             return
         }
         // "Ouvre la…": the user is still looking for the word; give them up to 2 s before starting.
@@ -2410,7 +2420,7 @@ final class SessionController {
     /// Runs a simple command on the actions queue; if it is not that simple after all, the brain takes it. `n`: the gesture it is, when
     /// the brain understood the opening: it is told what becomes of it, as the words that follow may speak of it. `alone`: only something to
     /// open, asked behind (main thread). It needs no brain, only what is protected: just after a session, the one here takes seconds to start.
-    private func runFast(_ command: FastCommand, words: String, id: String, n: Int? = nil, alone: Bool = false) {
+    private func runFast(_ command: FastCommand, words: String, id: String, n: Int? = nil, unseen: Opening? = nil, alone: Bool = false) {
         func told(_ kind: String, _ show: String = "") {
             if let n { brain.send(["type": "gesture_done", "n": n, "kind": kind, "show": show]) }
         }
@@ -2443,6 +2453,11 @@ final class SessionController {
                 self.finish(id, text: L("C'est une fenêtre protégée : je n'y touche pas."))
                 return
             }
+            if let unseen, self.elements.capture().contains(where: { unseen.means($0.label) }) {   // a button there has that very name: the model looks
+                told("failed")
+                self.talk.lock(); let more = self.fastLate.removeValue(forKey: id).map { " " + $0 } ?? ""; self.talk.unlock()
+                return self.sendTask(id: id, text: words + more)
+            }
             var result: [String: Any] = ["ok": false]
             var said = L("C'est fait.")
             var seen: Bool { result["seen"] as? Bool != false }
@@ -2457,7 +2472,7 @@ final class SessionController {
                 said = L("Voilà.")
             case .open(let name):
                 result = self.run("open_app", ["name": name, "_try": true, "_typed": true], for: id, generation: generation)
-                said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", (result["opened"] as? String) ?? (n == nil && !alone ? name.capitalized : name))
+                said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", (result["opened"] as? String) ?? (name == name.lowercased() && n == nil && !alone ? name.capitalized : name))
             case .site(let name, let address):
                 result = self.run("open_url", ["url": address, "_try": true, "_typed": true], for: id, generation: generation)
                 said = L(seen ? "%@ est ouvert." : "%@ s'ouvre.", name)
@@ -2866,12 +2881,14 @@ final class SessionController {
                 brain.stop()  // Gemini is the engine: no brain needed, except by an errand
             }
         case "gesture":  // what the words asked about mean
-            let opening = opening(message)   // it looks at the disk: not under talk
+            guard let n = (message["n"] as? NSNumber)?.intValue else { return }
+            talk.lock(); let words = meaning?.n == n && offers("open") ? meaning?.text : nil; talk.unlock()
+            let opens = words.flatMap { opening(message, in: $0) }   // it looks at the disk: not under talk
             talk.lock()
-            if let n = (message["n"] as? NSNumber)?.intValue, meaning?.n == n {
+            if meaning?.n == n {
                 meaning!.gesture = message["gesture"] as? [String: Any]
                 meaning!.then = message["then"] as? String ?? ""
-                meaning!.opening = opening
+                meaning!.opening = opens
             }
             talk.unlock()
         case "gesture_said":

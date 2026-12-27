@@ -470,11 +470,12 @@ def test_the_seconds_after_an_opening_count_from_the_moment_it_is_there(app, mon
     assert mac.ask(5, ".")["then"] == ""   # not its full stop any more
 
 
-def test_a_name_that_may_go_on_is_told_so(app, monkeypatch):
+def test_openings_are_offered_apart_as_an_app_of_before_would_not_look_at_the_screen(app, monkeypatch):
+    assert app(Device(50)).ready["opens"] is False
     monkeypatch.setitem(gestures.PROVEN, sys.platform, ("sound", "open"))
-    mac = app(Device(50))
-    assert mac.ask(1, "ouvre Google")["more"] is True   # Google Maps, Google Drive
-    assert all("more" not in mac.ask(n, words) for n, words in enumerate(("ouvre YouTube", "ouvre Google Maps", "ouvre les réglages", "baisse le son"), 2))
+    ready = app(Device(50)).ready
+    assert ready["gestures"] == ["sound"] and ready["opens"] is True
+    assert app(None).ready["opens"] is True   # no volume to reach changes nothing to them
 
 
 def test_annule_still_puts_it_back_as_late_as_encore_would_repeat_it(app, monkeypatch):
@@ -665,9 +666,9 @@ def test_with_the_key_held_nothing_changes_where_it_was_not_seen_to_work(app, mo
     assert mac.ready["behind"] and mac.ready["gestures"] == [] and mac.task("behind-1", "baisse le son", behind=True)["text"] == "Je regarde." and device.orders == []
 
 
-def test_where_the_sound_was_seen_to_work():
+def test_where_each_was_seen_to_work():
     """A name comes here once a tester has tried it on a real machine (`python -m talaria.sound --try`)."""
-    assert gestures.PROVEN == {"darwin": ("sound",), "win32": (), "linux": ()}
+    assert gestures.PROVEN == {"darwin": ("sound", "open"), "win32": (), "linux": ()}
 
 
 # ── An app from before, and the model's own tool ─────────────────────────────

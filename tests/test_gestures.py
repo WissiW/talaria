@@ -267,6 +267,33 @@ def test_what_only_looks_like_a_gesture(lang):
     assert not [(said, parse(said, lang)) for said in sentences(NEVER) + sentences(NEVER_FOR.get(lang, "")) if does(parse(said, lang))]
 
 
+# {} is the name of an app, of a site. A word more, and nothing opens by itself: neither what they name, nor what they do not.
+MORE = {
+    "fr": "ouvre {} et écris bonjour|ouvre {} écris bonjour|ouvre {}, écris bonjour|ouvre {} puis {}|ouvre {} ou {}|ouvre pas {}|n'ouvre pas {}|ouvre plus {}|ouvre surtout pas {}|ouvre {} demain matin|ouvre {} ce soir"
+          "|ouvre {} dans dix minutes|ouvre {} quand j'ai fini|ouvre {} non attends|ouvre {}, non, plutôt|ouvre {} à gauche|ouvre {} en plein écran|ouvre {} dans Safari|ouvre {} de Paul|ouvre un {}|ouvre une {}|ouvre mon {}"
+          "|ouvre mes {}|ouvre ce {}|ouvre le dossier {}|ouvre le fichier {}|ouvre l'onglet {}|ouvre un nouvel onglet {}|ferme {}|quitte {}|installe {}|cherche {}|{}|j'ai ouvert {}|je n'arrive pas à ouvrir {}|ouvre {} ?"
+          "|pourquoi tu ouvres {} ?|quand j'ouvre {} ça plante|tu peux fermer {} ?|il faut que j'ouvre {}|comment on ouvre {} ?",
+    "en": "open {} and write hello|open {} write hello|open {} then {}|open {} or {}|don't open {}|do not open {}|never open {}|open {} later|open {} tomorrow|open {} in ten minutes|open {} when I'm done|open {} no wait|open {} on the left"
+          "|open {} in Safari|open {} full screen|open Paul's {}|open a {}|open my {}|open this {}|open the {} folder|open the {} tab|open a new {}|close {}|quit {}|find {}|{}|I opened {}|I can't open {}|why did you open {}?|how do I open {}?"
+          "|when I open {} it crashes",
+    "es": "abre {} y escribe hola|abre {} escribe hola|abre {} o {}|no abras {}|no abre {}|nunca abras {}|abre {} mañana|abre {} luego|abre {} en diez minutos|abre {} no espera|abre {} a la izquierda|abre {} en Safari|abre {} de Paul"
+          "|abre un {}|abre una {}|abre mis {}|abre este {}|abre la carpeta {}|abre la pestaña {}|cierra {}|busca {}|{}|he abierto {}|no puedo abrir {}|por qué abres {}?|cómo abro {}?",
+    "de": "öffne {} und schreib hallo|öffne {} schreib hallo|öffne {} oder {}|öffne {} nicht|öffne nicht {}|{} nicht öffnen|öffne nie {}|öffne {} morgen|öffne {} später|öffne {} in zehn Minuten|öffne {} nein warte|öffne {} links"
+          "|öffne {} in Safari|öffne ein {}|öffne eine {}|öffne meine {}|öffne diese {}|öffne den Ordner {}|öffne den Tab {}|schließ {}|such {}|{}|ich habe {} geöffnet|ich kann {} nicht öffnen|warum öffnest du {}?|soll ich {} öffnen",
+}
+
+
+@pytest.mark.parametrize("lang", list(MORE))
+def test_an_opening_with_one_more_word_is_nobodys(lang):
+    """Whatever the language of the computer: the same letters as an app's name, or a known site, never come out of these."""
+    here = {gestures.fold(name).replace(" ", "") for name in [*APPS, *gestures.known()]}
+    names = [name for name in dict.fromkeys([*map(gestures.fold, APPS), *gestures.known()]) if name not in gestures.SETTINGS]
+    assert len(names) > 80
+    wrong = [(said, own, got) for how in MORE[lang].split("|") for name in names for said in [how.replace("{}", name)] for own in ("fr", "en", "es", "de")
+             for got in [parse(said, own)] if got and got["do"] == "open" and (got.get("url") or "settings" in got or any(one.replace(" ", "") in here for one in got["names"]))]
+    assert not wrong, wrong[:20]
+
+
 def test_a_settings_page_by_the_name_macos_gives_it():
     for lang, said in (("fr", "ouvre les réglages des moniteurs"), ("fr", "ouvre les réglages des écrans"), ("en", "open the displays settings"), ("es", "abre los ajustes de pantallas")):
         assert parse(said, lang) == {"do": "open", "settings": "display"}, said

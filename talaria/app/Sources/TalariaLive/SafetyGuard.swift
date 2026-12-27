@@ -1025,7 +1025,8 @@ final class SafetyGuard {
             if Mask.isIn(url) { return L("« [masqué] » remplace un numéro que tu ne vois pas : Talaria ne l'écrit jamais. L'utilisateur le saisit lui-même.") }
             if url.lowercased().hasPrefix("x-apple.systempreferences:") { return refuses("open_app", ["name": "com.apple.systempreferences"]) }
             return blockedDomain(in: url).map { L("%@ est protégé : Talaria n'y va pas.", $0) }
-        case "open_app": return protects([name]) ? L("« %@ » est protégé : Talaria ne l'ouvre pas.", AppFinder.name(name)) : nil
+        // By its bundle ID, it is also the name the Mac shows: they protected that one, and macOS writes it with a no-break space.
+        case "open_app": return protects([name]) || protects([AppFinder.name(name)], running: true) ? L("« %@ » est protégé : Talaria ne l'ouvre pas.", AppFinder.name(name)) : nil
         default: return nil
         }
     }

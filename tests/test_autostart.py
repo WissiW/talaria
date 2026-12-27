@@ -243,7 +243,7 @@ def test_the_copy_being_replaced_leaves_its_place_once_the_new_one_is_ready(runn
     tools, dest, log = tmp_path / "tools", tmp_path / "my apps", tmp_path / "log"
     tools.mkdir()
     for name, does in {"xcrun": f'[ "$1" = swiftc ] || exit 0; echo compiled >>"{log}"; {"" if compiles else "exit 1; "}for out; do :; done; echo new >"$out"',
-                       "security": "exit 1", "codesign": "exit 0"}.items():
+                       "security": "exit 1", "codesign": "exit 0", "sysctl": "echo 8589934592"}.items():
         (tools / name).write_text("#!/bin/sh\n" + does + "\n")
         (tools / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")

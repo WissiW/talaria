@@ -1321,6 +1321,7 @@ def test_a_frame_taken_back_ends_there_and_the_next_request_goes_on(monkeypatch)
 @pytest.mark.parametrize("sure", [True, False])
 def test_a_window_of_theirs_that_may_not_be_read_is_not_shown(monkeypatch, tmp_path, how, key, sure):
     lists = {}
+    monkeypatch.setitem(driver._APP_CACHE, sys.platform, {"thunderbird": "Thunderbird"})   # Windows takes seconds to list its own
     app = seer(monkeypatch, FRONT_ONLY, setting=lambda key, default: lists.get(key, default))
 
     def transcribe(path):

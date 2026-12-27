@@ -59,7 +59,8 @@ def test_a_release_holds_both_processors_and_never_the_local_certificate(tmp_pat
     tools, log = tmp_path / "tools", tmp_path / "log"
     tools.mkdir()
     for name, does in {"xcrun": f'case "$1" in swiftc|lipo) echo "$@" >>"{log}"; for out; do :; done; echo new >"$out" ;; esac',
-                       "security": f'echo security >>"{log}"', "codesign": f'echo "codesign $@" >>"{log}"', "uname": "echo arm64"}.items():
+                       "security": f'echo security >>"{log}"', "codesign": f'echo "codesign $@" >>"{log}"', "uname": "echo arm64",
+                       "sysctl": "echo 8589934592"}.items():
         (tools / name).write_text("#!/bin/sh\n" + does + "\n")
         (tools / name).chmod(0o755)
 

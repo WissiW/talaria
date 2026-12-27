@@ -66,8 +66,8 @@ To ask without leaving your window, hold them while you talk on a Mac; on Window
 <kbd>Shift</kbd> <kbd>Space</kbd>, talk, then press them again. You carry on, and the answer comes at the top of your screen; one
 about you, a mail or a message waits there for a click. An app, a site Talaria knows or the settings simply open.
 
-- **Mac:** Dictation must be on (System Settings → Keyboard), and your Mac able to write down your language by itself. If not,
-  type the request.
+- **Mac:** to be heard this way, Dictation must be on (System Settings → Keyboard), and your Mac able to write down your language
+  by itself. If not, type the request.
 - **Windows and Linux:** Talaria reads the page behind only to show you where something is, and does not write in it yet. For the
   rest, it offers to do it in front of you, or asks you to open Talaria. While it runs, these second keys are its own in every
   app, even where they typed something, such as a non-breaking space: its page lets you pick others, or none. Under Wayland, your
@@ -94,7 +94,7 @@ a Mac, macOS then asks for the permissions again: remove Talaria Live from each 
 |---|---|---|
 | macOS 14 or later | Native Swift app, downloaded ready to use | Built by GitHub from this repository and [checked before it is installed](#what-talaria-installs-and-runs). It needs Screen Recording, Accessibility ("System & App Protection Override" since macOS 27.3) and Microphone; a small card guides you. |
 | Windows 10 or later | Electron app | Electron is [downloaded and checked](#what-talaria-installs-and-runs). Gestures go through Hermes `computer_use`, whose driver Hermes installs on the way. Talaria looks at your main screen only, and cannot act in a window that runs as administrator (it says so). |
-| Linux (X11, Wayland) | Electron app | As on Windows, main screen included. Pasting at once needs `wl-clipboard` or `xclip`; else it types. |
+| Linux (X11, Wayland) | Electron app | As on Windows, with the same limit to your main screen. Pasting at once needs `wl-clipboard` or `xclip`; else it types. |
 
 ### Remove
 
@@ -153,6 +153,7 @@ The voice is yours to pick too, on every system:
   `hermes config set GEMINI_API_KEY <your key>`, quit Talaria and open it again, then pick Gemini Live on its page. On Windows
   and Linux it is the voice, and your model does the work. On a Mac it does the whole job: it hears, sees the screen and acts,
   without your agent or its memory; your model then serves requests from a Hermes conversation, or made with the shortcut held down.
+  If its connection fails there, the session ends: it does not go on in writing.
 
 <p align="center"><img alt="The sphere in four accent colours" src="docs/images/colors.webp" width="600"></p>
 
@@ -180,19 +181,21 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Nobody there, no errand.** An on-screen errand from a scheduled job, `hermes chat -q`, a webhook, an API call or another
   agent's helper is refused, whatever Hermes's approvals are set to. Other screen actions there follow Hermes's own settings.
 - **Hermes's own question.** On Windows and Linux, Hermes asks before Talaria uses the mouse and the keyboard (not with approvals
-  off). The capsule asks you once a session, through `set_approval_callback`; a yes lasts until the session ends, and no answer is
-  a no. Hermes's hard blocks and `approvals.deny` rules apply first. On the Mac, Talaria uses its own hands.
+  off). The capsule asks you once a session and gives Hermes your answer (`set_approval_callback`); a yes lasts until the session
+  ends, and no answer is a no. Hermes's hard blocks and `approvals.deny` rules apply first. On the Mac, Talaria uses its own hands.
 - **Three things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
   site of its list (you can add yours to both), and to type a card number or an IBAN. One you copied yourself can still be pasted,
-  and one given in pieces, box after box, is not recognised. On Windows and Linux, a page already open is known by its window's
-  title: if that title does not name the bank, Talaria can act there and the picture can leave.
+  and one given in pieces, box after box, is not recognised. On Windows and Linux, a page already open is recognised only by its
+  window's title: if that title does not name the bank, Talaria can act there and the picture can leave. Close such a page before
+  you call Talaria.
 - **Linked accounts.** If you linked an account in Hermes (Connectors page), Talaria reads its mail, calendar and files
   from a Hermes conversation, with nothing moving on screen. In Hermes Desktop, a send, a creation or a change in a live
   conversation first shows every value Talaria received on Hermes's approval card, and "Always" covers that exact call only. Read
   the card itself: a system notification shows only the tool's name, and Talaria goes by that name and those values. A call whose
-  name says it deletes, pays, shares or moves something, or that carries a file, is refused; a message whose values speak of
-  deleting gets the card. Any write is refused too where the card would be cut (the terminal, chat apps), or where Hermes would
-  mask part of it (a phone number, a key) or answer it by itself (approvals off, `/yolo`, a yes set for runs nobody watches).
+  name says it deletes, pays, shares or moves something, a change whose values say it deletes, or a call that carries a file, is
+  refused; a message whose values speak of deleting gets the card. Any write is refused too where the card would be cut (the
+  terminal, chat apps), or where Hermes would mask part of it (a phone number, a key) or answer it by itself (approvals off,
+  `/yolo`, a yes set for runs nobody watches).
 - **Every click is checked.** The control under it is identified first. Where Talaria can tell that a message is waiting (a mail, a
   chat, a message box, a text it typed to be sent), a button that could send it waits for your yes, even with no name. Others with
   no name are shown for three seconds (not with approvals off): on a Mac, a button of a dialog, a menu or a toolbar; on Windows
@@ -209,7 +212,8 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
     `MEMORY.md`).
   - To the voice service you chose: your voice, what it reads out to you, the choices on screen and, on a Mac with GPT-Live, the
     last step done and the appointments you ask about (the model does not get their titles). Gemini Live on a Mac also gets, while
-    the session is open, pictures of your screen, the names of the controls and what you type to it.
+    the session is open, pictures of your screen, the controls of the window in front with what its fields hold, and what you type
+    to it.
   - A password app or a bank's page that Talaria recognises beside your window is taken out of the picture on a Mac; on Windows
     and Linux, no picture leaves while one is visible.
   - Asked from your window on a Mac: your voice stays on it, and your words go to the model. If they are about the window in front,
@@ -247,9 +251,9 @@ Everything below stays on your computer unless it says otherwise. No telemetry, 
 | **Hermes settings** | A first install turns on Hermes's `computer_use` and `browser` toolsets, and nothing else; on Windows and Linux it also runs `hermes computer-use install` when the driver is missing. An update never changes them again. | Your Hermes config |
 | **Keys** | The keys come from Hermes (on a Mac, the Gemini one first from Talaria's own `gemini.key`, if there is one); the Gemini key does not follow a redirect to another address. What Talaria starts (the companion, the Mac app, your agent, the apps it opens) does not receive them. One exception: on Windows, a page is opened by the system, and a browser that was not running yet may receive them. | Hermes and Talaria's folder |
 | **Local link** | The app and the plugin talk over a Unix socket only your user can open (Windows: `127.0.0.1` with a random token in a file only your user can read). | Talaria's folder |
-| **Files it writes** | Its settings, a short history of each session, and `trace.log`, to report a bug: what was decided and done, and when, with the names of the apps and of what was clicked. What you say or type, and what is searched or answered, is there by its length only, an address by its site, and keys are taken out. It stays on your computer unless you send it. A text Talaria pastes for you passes through the clipboard for about two seconds, then what you had copied is back. On a Mac it is marked as temporary and for this Mac only; on Windows and Linux it is not, and a clipboard history may keep it. | `~/Library/Application Support/Talaria` (macOS), the folders above elsewhere |
+| **Files it writes** | Its settings, a short history of each session, and `trace.log`, to report a bug: what was decided and done, and when, with the names of the apps and of what was clicked. What you say or type, and what is searched or answered, is there by its length only, an address by its site, and keys are taken out. It stays on your computer unless you send it. A text Talaria pastes for you passes through the clipboard for about two seconds, then what you had copied is back. On a Mac it is marked as temporary and for this Mac only; on Windows and Linux it is not, a clipboard history may keep it, and a text you had copied comes back without its formatting. | `~/Library/Application Support/Talaria` (macOS), the folders above elsewhere |
 | **Hermes data it uses** | Reads the head of your agent's `USER.md` and `MEMORY.md` when its brain starts, and at each session on a Mac, so the brain knows you. Writes to your agent's memory what you ask it to remember. Writes each session as a conversation in your Hermes history (turn off with the `journal` setting); with `journal_one`, one long conversation, it also reads its last messages. | Your Hermes profile |
-| **Hooks** | `pre_tool_call`: Hermes's approval for each on-screen errand, refused where nobody can say yes; the safety rails on Talaria's own work (on every conversation with `guard_scope: everywhere`); no protected app or site for the agent Talaria hands work to; no screen tools for an agent called with the shortcut held down; the card, or the refusal, for the writes of a linked account, in Talaria's own work only. `transform_tool_result`: a `computer_use` screenshot of a protected site or app is kept from that agent. `post_tool_call`: remembers the last screenshot, to check the next click against it, and whether a text was typed and not sent. `pre_llm_call`: adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises an agent called with the shortcut held down. `on_session_finalize`: forgets that conversation's live-mode state. `pre_transcription`: gives Hermes this computer's language for what you say from your window on Windows and Linux, unless you set another in Hermes. | Hermes |
+| **Hooks** | `pre_tool_call`: Hermes's approval for each on-screen errand, refused where nobody can say yes; the safety rails on Talaria's own work (on every conversation with `guard_scope: everywhere`); no protected app or site for the agent Talaria hands work to; no screen tools for an agent called with the shortcut held down; the card, or the refusal, for the writes of a linked account, in Talaria's own work only. `transform_tool_result`: a `computer_use` screenshot of a protected site or app is kept from that agent. `post_tool_call`: remembers the last screenshot, to check the next click against it, and whether a text was typed and not sent. `pre_llm_call`: adds the live-control rules after `/talaria on` (or always, with `always_on`), and recognises an agent called with the shortcut held down. `on_session_finalize`: forgets that conversation's live-mode state. `pre_transcription`: gives Hermes this computer's language for what you say from your window on Windows and Linux, unless Hermes is set to a language other than English, its default. | Hermes |
 | **macOS permissions** | Screen Recording, Accessibility and Microphone, given by you in System Settings. Speech Recognition, the first time you hold the shortcut: it is done on your Mac, and so is hearing your “yes” or “no” (macOS 14.2 or later). Calendars, at your first question about yours with GPT-Live: macOS calls it full access, Talaria only reads. Local Network, for the voice, if macOS asks. While a session is open, or a frame shows you where something is, it watches your mouse and keyboard, only to step back when you take over, to stop on Esc, and to notice a key you press where a command of its own waits. It reads the address of the page in front through Accessibility (from the browser itself only where macOS already allows it), to refuse banking, payment, tax and password-manager sites, and the ones you added. | macOS privacy settings |
 
 ## Develop

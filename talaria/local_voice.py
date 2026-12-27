@@ -14,11 +14,16 @@ TTS backends (`local_tts`, strictly open-source — never falls back to closed O
 
 from __future__ import annotations
 
+import atexit
 import base64
 import inspect
+import json
 import os
 import re
+import secrets
 import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -26,6 +31,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -37,6 +43,12 @@ MAX_AUDIO_BYTES = 10 * 1024 * 1024   # 10 MB (~5 min of 16 kHz mono PCM16 WAV)
 MIN_SPEECH_MS = 250                  # clips shorter than 250 ms are clicks/breaths, not commands
 MAX_THREADS = 16
 DEFAULT_THREADS = 8
+WHISPER_BEAM_SIZE = 5
+VAD_SILENCE_MS = 500
+VAD_SPEECH_PAD_MS = 250
+VAD_THRESHOLD = "0.3"
+SERVER_IDLE_SECONDS = 300.0
+SERVER_START_TIMEOUT = 12.0
 MAX_PROMPT_CHARS = 200
 _LANG_RE = re.compile(r"^(?:auto|haw|yue|[a-z]{2})$")
 # "um" is a real word in German ("um 8 Uhr") and Portuguese ("um cafe"): strip it ONLY for English.
@@ -132,6 +144,289 @@ _PROMPT_FLAG_ERR_RE = re.compile(
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_PROCS: set[Any] = set()
 _PID_DIR_RE = re.compile(r"^p(\d+)-")
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _pick_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _build_multipart(fields: list[tuple[str, str]], wav_bytes: bytes) -> tuple[bytes, str]:
+    boundary = "----TalariaLocalVoice7MA4YWxk"
+    parts: list[bytes] = []
+    for key, val in fields:
+        parts.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{val}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"input.wav\"\r\n"
+        f"Content-Type: audio/wav\r\n\r\n".encode("utf-8") + wav_bytes + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+_WIN_JOB_HANDLE: Optional[int] = None
+
+
+def _attach_parent_death(proc: subprocess.Popen[Any]) -> None:
+    """Bind child lifetime to this brain process on Windows so a hard kill never leaves an orphan server."""
+    global _WIN_JOB_HANDLE
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+        k32 = ctypes.windll.kernel32
+        if _WIN_JOB_HANDLE is None:
+            hjob = k32.CreateJobObjectW(None, None)
+            if not hjob:
+                return
+
+            class _IO_COUNTERS(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rt", "wt", "ot")]
+
+            class _BASIC(ctypes.Structure):
+                _fields_ = [
+                    ("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD),
+                ]
+
+            class _EXT(ctypes.Structure):
+                _fields_ = [
+                    ("BasicLimitInformation", _BASIC), ("IoInfo", _IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t),
+                ]
+
+            info = _EXT()
+            info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(hjob, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k32.CloseHandle(hjob)
+                return
+            _WIN_JOB_HANDLE = int(hjob)
+        phandle = getattr(proc, "_handle", None)
+        if phandle:
+            k32.AssignProcessToJobObject(wintypes.HANDLE(_WIN_JOB_HANDLE), wintypes.HANDLE(int(phandle)))
+    except Exception:
+        pass
+
+
+def _linux_pdeathsig() -> Optional[Callable[[], None]]:
+    if not sys.platform.startswith("linux"):
+        return None
+
+    def _set() -> None:
+        try:
+            import ctypes  # noqa: PLC0415
+            ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+        except Exception:
+            pass
+
+    return _set
+
+
+class _WhisperServer:
+    """Keeps a single local-only whisper-server warm on 127.0.0.1 to skip model reload per utterance."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen[Any]] = None
+        self._port: int = 0
+        self._prefix: str = ""
+        self._key: Optional[tuple[str, str, str, int]] = None
+        self._idle_timer: Optional[threading.Timer] = None
+
+    def _cancel_timer_locked(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _arm_timer_locked(self) -> None:
+        self._cancel_timer_locked()
+        timer: Optional[threading.Timer] = None
+
+        def _on_idle() -> None:
+            with self._lock:
+                if self._idle_timer is timer:
+                    self._stop_locked()
+
+        timer = threading.Timer(SERVER_IDLE_SECONDS, _on_idle)
+        timer.daemon = True
+        self._idle_timer = timer
+        timer.start()
+
+    def _stop_locked(self) -> None:
+        self._cancel_timer_locked()
+        proc, self._proc, self._port, self._prefix, self._key = self._proc, None, 0, "", None
+        if proc is not None:
+            with _ACTIVE_LOCK:
+                _ACTIVE_PROCS.discard(proc)
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=3)
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def _ensure_locked(self, srv_bin: Path, mpath: Path, vad_path: Optional[Path], threads: int,
+                       cancelled: Optional[Callable[[], bool]] = None) -> Optional[tuple[int, str]]:
+        if cancelled and cancelled():
+            return None
+        key = (str(srv_bin), str(mpath), str(vad_path) if vad_path is not None else "", threads)
+        if self._proc is not None and self._proc.poll() is None and self._key == key:
+            self._arm_timer_locked()
+            return self._port, self._prefix
+        self._stop_locked()
+        try:
+            port = _pick_loopback_port()
+        except OSError:
+            return None
+        prefix = f"/{secrets.token_hex(16)}"
+        argv = [
+            str(srv_bin), "-m", str(mpath), "--host", "127.0.0.1", "--port", str(port),
+            "--request-path", prefix,
+            "-t", str(threads), "-bs", str(WHISPER_BEAM_SIZE), "-bo", str(WHISPER_BEAM_SIZE), "-ng",
+        ]
+        if vad_path is not None:
+            argv += ["--vad", "-vm", str(vad_path), "-vsd", str(VAD_SILENCE_MS),
+                     "-vp", str(VAD_SPEECH_PAD_MS), "-vt", VAD_THRESHOLD]
+        pdeath = _linux_pdeathsig()
+        extra = {"preexec_fn": pdeath} if pdeath is not None else {}
+        try:
+            with _ACTIVE_LOCK:
+                if cancelled and cancelled():
+                    return None
+                proc = subprocess.Popen(
+                    argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    **_subproc_flags(), **extra,
+                )
+                _ACTIVE_PROCS.add(proc)
+        except Exception:
+            return None
+        _attach_parent_death(proc)
+        self._proc, self._port, self._prefix, self._key = proc, port, prefix, key
+        try:
+            deadline = time.monotonic() + SERVER_START_TIMEOUT
+            while time.monotonic() < deadline:
+                if cancelled and cancelled():
+                    self._stop_locked()
+                    return None
+                if proc.poll() is not None:
+                    self._stop_locked()
+                    return None
+                try:
+                    with _LOCAL_OPENER.open(f"http://127.0.0.1:{port}{prefix}/", timeout=0.4):
+                        if proc.poll() is not None:
+                            self._stop_locked()
+                            return None
+                        self._arm_timer_locked()
+                        return port, prefix
+                except Exception:
+                    time.sleep(0.04)
+            self._stop_locked()
+            return None
+        finally:
+            with _ACTIVE_LOCK:
+                _ACTIVE_PROCS.discard(proc)
+
+    def ensure_warm(self, srv_bin: Path, mpath: Path, vad_path: Optional[Path], threads: int,
+                    cancelled: Optional[Callable[[], bool]] = None) -> bool:
+        with self._lock:
+            return self._ensure_locked(srv_bin, mpath, vad_path, threads, cancelled=cancelled) is not None
+
+    def transcribe(self, srv_bin: Path, mpath: Path, vad_path: Optional[Path], threads: int,
+                   wav_bytes: bytes, lang_code: str, prompt: str,
+                   cancelled: Optional[Callable[[], bool]] = None) -> Optional[str]:
+        with self._lock:
+            self._cancel_timer_locked()
+            ready = self._ensure_locked(srv_bin, mpath, vad_path, threads, cancelled=cancelled)
+            if ready is None:
+                return None
+            port, prefix = ready
+            proc = self._proc
+            if proc is None:
+                return None
+            self._cancel_timer_locked()
+            body, ctype = _build_multipart(
+                [("language", lang_code), ("prompt", prompt), ("response_format", "json")],
+                wav_bytes,
+            )
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{prefix}/inference",
+                data=body,
+                headers={"Content-Type": ctype, "Connection": "close"},
+            )
+            with _ACTIVE_LOCK:
+                if cancelled and cancelled():
+                    return None
+                _ACTIVE_PROCS.add(proc)
+            try:
+                with _LOCAL_OPENER.open(req, timeout=25) as resp:
+                    payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                if not isinstance(payload, dict) or "text" not in payload:
+                    self._stop_locked()
+                    return None
+                self._arm_timer_locked()
+                return str(payload.get("text") or "").strip()
+            except Exception:
+                self._stop_locked()
+                return None
+            finally:
+                with _ACTIVE_LOCK:
+                    _ACTIVE_PROCS.discard(proc)
+
+
+_WHISPER_SERVER = _WhisperServer()
+atexit.register(_WHISPER_SERVER.stop)
+
+
+def stop_server() -> None:
+    """Stop any warm local whisper-server process cleanly."""
+    _WHISPER_SERVER.stop()
+
+
+def warm(
+    setting: Callable[[str, Any], Any],
+    *,
+    find_binary: Optional[Callable[[str], Optional[Path]]] = None,
+    models_dir: Optional[Callable[[], Path]] = None,
+    cancelled: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Pre-start the warm local whisper-server when local Whisper mode is active and files already exist."""
+    if cancelled and cancelled():
+        return False
+    if str(setting("live_engine", "") or "").strip().lower() != "local":
+        return False
+    raw_eng = str(setting("local_stt", "auto") or "auto").strip().lower()
+    model_path = str(setting("local_stt_model", "") or "")
+    if raw_eng not in STT_ENGINES:
+        return False
+    finder = find_binary or _find_binary
+    mdir_fn = models_dir or _whisper_models_dir
+    if pick_stt_engine(raw_eng, model_path=model_path, find_binary=finder, models_dir=mdir_fn) != "whisper":
+        return False
+    srv_bin = finder("whisper-server")
+    if srv_bin is None:
+        return False
+    mdir = mdir_fn()
+    mpath = Path(model_path).expanduser() if model_path else (mdir / "ggml-base.bin")
+    if not mpath.exists():
+        return False
+    vad_cand = mdir / "ggml-silero-v6.2.0.bin"
+    vad_path = vad_cand if vad_cand.exists() else None
+    return _WHISPER_SERVER.ensure_warm(srv_bin, mpath, vad_path, DEFAULT_THREADS, cancelled=cancelled)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -606,6 +901,29 @@ def transcribe_wav(
     if cancelled and cancelled():
         return {"ok": False, "error": "cancelled"}
 
+    # Fast path: reuse a warm localhost whisper-server (skips reloading weights per utterance),
+    # falling back seamlessly to whisper-cli whenever whisper-server is absent or a test runner is injected.
+    if eng == "whisper" and runner is None and binary is not None and mpath is not None:
+        srv_bin = find_binary("whisper-server")
+        if srv_bin is not None:
+            use_vad = vad_path is not None and vad_path.exists()
+            srv_prompt = "" if asking else (
+                (initial_prompt(lang_code, app_names) if use_vad else "")
+                if prompt is None else _sanitize_prompt(prompt)
+            )
+            srv_text = _WHISPER_SERVER.transcribe(
+                srv_bin, mpath, vad_path if use_vad else None, t_count,
+                wav_bytes, lang_code, srv_prompt, cancelled=cancelled,
+            )
+            if cancelled and cancelled():
+                return {"ok": False, "error": "cancelled"}
+            if srv_text is not None:
+                ms = round((time.monotonic() - t0) * 1000)
+                text = strip_fillers(srv_text, lang_code) if strip_fillers_on else srv_text
+                if is_hallucination(text, prompt=srv_prompt):
+                    return {"ok": True, "text": "", "dropped": "hallucination", "ms": ms, "engine": "whisper"}
+                return {"ok": True, "text": text, "ms": ms, "engine": "whisper"}
+
     with tempfile.TemporaryDirectory(prefix=f"p{os.getpid()}-", dir=str(_stt_temp_root())) as td:
         tmp = Path(td)
         wav_file = tmp / "input.wav"
@@ -621,11 +939,12 @@ def transcribe_wav(
                     "-ng", "-otxt", "-of", str(out_prefix), "-np"]
         else:
             argv = [str(binary), "-m", str(mpath), "-f", str(wav_file), "-l", lang_code,
-                    "-t", str(t_count), "-bs", "1", "-bo", "1", "-ng", "-nt", "-otxt",
-                    "-of", str(out_prefix)]
+                    "-t", str(t_count), "-bs", str(WHISPER_BEAM_SIZE), "-bo", str(WHISPER_BEAM_SIZE),
+                    "-ng", "-nt", "-otxt", "-of", str(out_prefix)]
             use_vad = vad_path is not None and vad_path.exists()
             if use_vad:
-                argv += ["--vad", "-vm", str(vad_path), "-vsd", "500"]
+                argv += ["--vad", "-vm", str(vad_path), "-vsd", str(VAD_SILENCE_MS),
+                         "-vp", str(VAD_SPEECH_PAD_MS), "-vt", VAD_THRESHOLD]
             if asking:
                 used_prompt = ""
             else:

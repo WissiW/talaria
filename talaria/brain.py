@@ -4094,6 +4094,20 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
                 if callable(getattr(driver, "warm", None)):
                     threading.Thread(target=driver.warm, daemon=True).start()
+                if str(setting("live_engine", "") or "").strip().lower() == "local":
+                    def _warm_local() -> None:
+                        try:
+                            if not leaving.is_set():
+                                local_voice.warm(setting, cancelled=leaving.is_set)
+                        finally:
+                            with voice_state_lock:
+                                cur = threading.current_thread()
+                                if cur in voice_threads:
+                                    voice_threads.remove(cur)
+                    wt = threading.Thread(target=_warm_local, daemon=True)
+                    with voice_state_lock:
+                        voice_threads.append(wt)
+                    wt.start()
             elif kind == "hear":
                 threading.Thread(target=hear_here, args=(message,), daemon=True).start()
             elif kind == "say":
@@ -4388,6 +4402,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     def _cleanup_voice() -> None:
         leaving.set()
         local_voice.cancel_active()
+        local_voice.stop_server()
         for w in list(voice_threads):
             w.join(timeout=5)
 

@@ -821,3 +821,302 @@ def test_whisper_trusted_app_hints_skip_confirmations_and_leave_parakeet_unchang
     assert by_idx[2]["asking"] is None and by_idx[2]["resolved"] is None
     assert by_idx[3]["asking"] is True and by_idx[3]["resolved"] is None
     assert by_idx[4]["asking"] is None and by_idx[4]["resolved"] is None
+
+
+def test_whisper_cli_uses_beam_5_and_padded_vad(tmp_path):
+    model = tmp_path / "ggml-base.bin"
+    vad = tmp_path / "ggml-silero-v6.2.0.bin"
+    model.write_bytes(b"m")
+    vad.write_bytes(b"v")
+    seen_cmd: list[str] = []
+
+    def fake_runner(cmd, **kw):
+        seen_cmd.extend(cmd)
+        out_idx = cmd.index("-of") + 1
+        Path(cmd[out_idx] + ".txt").write_text("Open Calculator", encoding="utf-8")
+        return NS(returncode=0, stdout="", stderr="")
+
+    res = local_voice.transcribe_wav(
+        _make_wav(600),
+        engine="whisper",
+        language="en",
+        runner=fake_runner,
+        find_binary=lambda n: Path("/fake/whisper-cli") if n == "whisper-cli" else None,
+        models_dir=lambda: tmp_path,
+    )
+    assert res["ok"] and res["text"] == "Open Calculator"
+    assert seen_cmd[seen_cmd.index("-bs") + 1] == "5"
+    assert seen_cmd[seen_cmd.index("-bo") + 1] == "5"
+    assert seen_cmd[seen_cmd.index("-vp") + 1] == "250"
+    assert seen_cmd[seen_cmd.index("-vt") + 1] == "0.3"
+
+
+def test_warm_whisper_server_reuses_loopback_process_bypasses_proxy_and_falls_back_on_error(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import urllib.request as _urlreq
+
+    model = tmp_path / "ggml-base.bin"
+    model2 = tmp_path / "ggml-small.bin"
+    vad = tmp_path / "ggml-silero-v6.2.0.bin"
+    model.write_bytes(b"m")
+    model2.write_bytes(b"m2")
+    vad.write_bytes(b"v")
+
+    received: list[tuple[str, bytes]] = []
+    mode = ["ok"]
+    hang_entered = threading.Event()
+    hang_release = threading.Event()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            received.append((self.path, self.rfile.read(n)))
+            if mode[0] == "500":
+                self.send_response(500)
+                self.end_headers()
+                return
+            if mode[0] == "hang":
+                hang_entered.set()
+                hang_release.wait(5.0)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"text":"late"}')
+                return
+            txt = "Thank you for watching." if mode[0] == "hallucination" else "Open Calculator"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"text": txt}).encode("utf-8"))
+
+    httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = httpd.server_address[1]
+    th = threading.Thread(target=httpd.serve_forever, daemon=True)
+    th.start()
+
+    procs: list[Any] = []
+
+    class _FakeProc:
+        def __init__(self, argv):
+            self.argv = argv
+            self.killed = False
+            self.waited = False
+
+        def poll(self):
+            return 0 if self.killed else None
+
+        def kill(self):
+            self.killed = True
+            hang_release.set()
+
+        def wait(self, timeout=None):
+            self.waited = True
+            return 0
+
+    def fake_popen(argv, **kw):
+        p = _FakeProc(list(argv))
+        procs.append(p)
+        return p
+
+    # Verify _LOCAL_OPENER explicitly disables HTTP proxy interception (ProxyHandler({}) registers no http_open hook).
+    assert not any(isinstance(h, _urlreq.ProxyHandler) for h in local_voice._LOCAL_OPENER.handle_open.get("http", []))
+
+    monkeypatch.setattr(local_voice, "_pick_loopback_port", lambda: port)
+    monkeypatch.setattr(local_voice.subprocess, "Popen", fake_popen)
+    local_voice.stop_server()
+
+    def _find(name: str):
+        if name == "whisper-server":
+            return Path("/fake/whisper-server")
+        if name == "whisper-cli":
+            return Path("/fake/whisper-cli")
+        return None
+
+    wav = _make_wav(600)
+    try:
+        # 1. warm() no-ops when live_engine != local, starts once with full flags + per-run secret prefix when local.
+        assert local_voice.warm(lambda k, d=None: d, find_binary=_find, models_dir=lambda: tmp_path) is False
+        assert len(procs) == 0
+        assert local_voice.warm(lambda k, d=None: {"live_engine": "local"}.get(k, d), find_binary=_find, models_dir=lambda: tmp_path) is True
+        assert len(procs) == 1
+        argv0 = procs[0].argv
+        prefix0 = argv0[argv0.index("--request-path") + 1]
+        assert prefix0.startswith("/") and len(prefix0) == 33
+        assert argv0[argv0.index("--host") + 1] == "127.0.0.1"
+        assert argv0[argv0.index("-bs") + 1] == "5" and argv0[argv0.index("-bo") + 1] == "5"
+        assert "--vad" in argv0 and argv0[argv0.index("-vsd") + 1] == "500"
+        assert argv0[argv0.index("-vp") + 1] == "250" and argv0[argv0.index("-vt") + 1] == "0.3"
+
+        # 2. Transcribe reuses warm server (0 spawns), hits secret /<prefix>/inference, sends WAV + language + hint.
+        r1 = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", app_names=["Calculator"], asking=False,
+            find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r1["ok"] and r1["text"] == "Open Calculator" and len(procs) == 1
+        assert received[0][0] == f"{prefix0}/inference"
+        assert wav in received[0][1] and b'name="language"' in received[0][1] and b"Calculator" in received[0][1]
+        assert b'name="response_format"' in received[0][1] and b"json" in received[0][1]
+
+        # 3. asking=True explicitly sends empty prompt="" so prior hints never bleed.
+        r2 = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", app_names=["Calculator"], asking=True,
+            find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r2["ok"] and len(procs) == 1
+        assert (b'name="prompt"' + bytes([13, 10]) * 3) in received[1][1]
+
+        # 4. Hallucination filtering runs on the server path too.
+        mode[0] = "hallucination"
+        r_hal = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r_hal["ok"] and r_hal["text"] == "" and r_hal.get("dropped") == "hallucination"
+        mode[0] = "ok"
+
+        # 5. Stale idle-timer callback race must NOT kill a freshly rearmed server; config change DOES restart it.
+        stale_timer = local_voice._WHISPER_SERVER._idle_timer
+        assert stale_timer is not None
+        # Re-warm refreshes timer; invoking the superseded callback must be a no-op.
+        assert local_voice.warm(lambda k, d=None: {"live_engine": "local"}.get(k, d), find_binary=_find, models_dir=lambda: tmp_path) is True
+        assert local_voice._WHISPER_SERVER._idle_timer is not stale_timer
+        stale_timer.function()
+        assert not procs[0].killed
+
+        # Changing model or threads stops the old server and spawns a new one.
+        r_m2 = local_voice.transcribe_wav(
+            wav, engine="whisper", model_path=str(model2), language="en", find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r_m2["ok"] and procs[0].killed and procs[0].waited and len(procs) == 2
+        r_t4 = local_voice.transcribe_wav(
+            wav, engine="whisper", model_path=str(model2), threads=4, language="en", find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r_t4["ok"] and procs[1].killed and len(procs) == 3
+
+        # 6. cancel_active() interrupts an in-flight server inference immediately with zero CLI fallback.
+        mode[0] = "hang"
+        hang_entered.clear()
+        hang_release.clear()
+        is_cancelled = [False]
+        out_cancel: list[dict] = []
+        cli_calls: list[list[str]] = []
+
+        def fake_cli(cmd, timeout=30, cancelled=None):
+            cli_calls.append(list(cmd))
+            out_idx = cmd.index("-of") + 1
+            Path(cmd[out_idx] + ".txt").write_text("Fallback CLI", encoding="utf-8")
+            return NS(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(local_voice, "_run_cancellable", fake_cli)
+        t_inf = threading.Thread(
+            target=lambda: out_cancel.append(local_voice.transcribe_wav(
+                wav, engine="whisper", model_path=str(model2), threads=4, language="en",
+                find_binary=_find, models_dir=lambda: tmp_path, cancelled=lambda: is_cancelled[0],
+            )),
+            daemon=True,
+        )
+        t_inf.start()
+        assert hang_entered.wait(2.0)
+        is_cancelled[0] = True
+        local_voice.cancel_active()
+        t_inf.join(timeout=2.0)
+        assert not t_inf.is_alive()
+        assert out_cancel and out_cancel[0] == {"ok": False, "error": "cancelled"}
+        assert procs[2].killed and len(cli_calls) == 0
+
+        # 7. On server HTTP 500, stops failed server (kill + wait) and falls back cleanly to whisper-cli.
+        mode[0] = "500"
+        r3 = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r3["ok"] and r3["text"] == "Fallback CLI" and len(cli_calls) == 1
+        assert procs[-1].killed and procs[-1].waited
+
+        # 8. Port allocation OSError falls back cleanly to whisper-cli instead of escaping.
+        monkeypatch.setattr(local_voice, "_pick_loopback_port", lambda: (_ for _ in ()).throw(OSError("bind failed")))
+        r4 = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", find_binary=_find, models_dir=lambda: tmp_path,
+        )
+        assert r4["ok"] and r4["text"] == "Fallback CLI" and len(cli_calls) == 2
+
+        # 9. Cancellation during startup stops the child and leaves no idle timer.
+        monkeypatch.setattr(local_voice, "_pick_loopback_port", lambda: port)
+        startup_cancel = [False]
+
+        def cancel_on_popen(argv, **kw):
+            p = _FakeProc(list(argv))
+            procs.append(p)
+            startup_cancel[0] = True
+            return p
+
+        monkeypatch.setattr(local_voice.subprocess, "Popen", cancel_on_popen)
+        r5 = local_voice.transcribe_wav(
+            wav, engine="whisper", language="en", find_binary=_find, models_dir=lambda: tmp_path,
+            cancelled=lambda: startup_cancel[0],
+        )
+        assert r5 == {"ok": False, "error": "cancelled"}
+        assert procs[-1].killed and procs[-1].waited
+        assert local_voice._WHISPER_SERVER._idle_timer is None
+    finally:
+        hang_release.set()
+        local_voice.stop_server()
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_brain_serve_warm_triggers_local_voice_only_in_local_mode_and_stops_server_on_quit(monkeypatch):
+    monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
+    monkeypatch.setattr(brain, "profile_memory", lambda: "")
+    warm_calls: list[str] = []
+    warm_done = threading.Event()
+    stop_calls = [0]
+
+    def fake_warm(s, cancelled=None):
+        warm_calls.append(str(s("live_engine", "")))
+        warm_done.set()
+        return True
+
+    monkeypatch.setattr(local_voice, "warm", fake_warm)
+    monkeypatch.setattr(local_voice, "stop_server", lambda: stop_calls.__setitem__(0, stop_calls[0] + 1))
+
+    def _run_mode(engine_val: str, expect_warm: bool):
+        warm_done.clear()
+        q: queue.Queue = queue.Queue()
+        q.put(json.dumps({"type": "warm"}) + "\n")
+        class _Out:
+            def write(self, s): return len(s)
+            def flush(self): pass
+        def _feed():
+            while True:
+                item = q.get()
+                if item is None: return
+                yield item
+        th = threading.Thread(
+            target=brain.serve,
+            args=(lambda k, d=None: {"live_engine": engine_val}.get(k, d),),
+            kwargs=dict(stdin=_feed(), stdout=_Out(), complete=lambda *a, **k: NS(content="", tool_calls=[]),
+                        dispatch=lambda n, a: "{}"),
+            daemon=True,
+        )
+        th.start()
+        try:
+            if expect_warm:
+                assert warm_done.wait(2.0)
+            else:
+                time.sleep(0.08)
+            q.put(json.dumps({"type": "quit"}) + "\n")
+            q.put(None)
+        finally:
+            th.join(timeout=4.0)
+            assert not th.is_alive()
+
+    _run_mode("gpt-live", False)
+    assert warm_calls == [] and stop_calls[0] == 1
+    _run_mode("local", True)
+    assert warm_calls == ["local"] and stop_calls[0] == 2

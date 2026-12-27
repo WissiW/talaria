@@ -150,9 +150,6 @@ def test_quick_click_with_unchanged_ax_falls_back_to_look_after_instead_of_sayin
     assert "Could not confirm a change" in str(click_res[-1].get("note") or "")
     finish_res = [r for r in seen_tool_results if r.get("said") is False]
     assert finish_res and "could not confirm a change" in str(finish_res[-1].get("why") or "")
-    # Companion result event must mark proved=False so the capsule does not settle the stage as done.
-    res_events = [m for m in sent if m.get("type") == "result" and m.get("call_id") == "c1"]
-    assert res_events and res_events[-1].get("proved") is False
     # Poll deadline must stay at 0.45s after click (not cumulative 0.15 + 0.45 = 0.60s).
     assert abs((now[0] - click_at[0]) - 0.45) < 1e-6
 

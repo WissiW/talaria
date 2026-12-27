@@ -2493,9 +2493,9 @@ class Driver:
             self._glide(control, args, cancelled=cancelled)
             if cancelled():  # stopped while the cursor was on its way: the click does not leave
                 raise Stopped()
-            quick_sig = [None if self._stale else self._ax_signature(self.screen)]
-            out = self.call(cu, again=lambda: quick_sig.__setitem__(0, self._ax_signature(self.screen)))
-            self._quick_before = (quick_sig[0], self.clock())
+            quick_sig = None if self._stale else self._ax_signature(self.screen)
+            out = self.call(cu)
+            self._quick_before = (quick_sig, self.clock())
             self._writing = control is not None and kind(control.role) == "champ"
             self._field = control.label if self._writing else called if control is None else ""   # after a button, the cursor may be anywhere
             self._box, self._tabbed = control if self._writing else None, False
@@ -2691,10 +2691,10 @@ class Driver:
             if where and not ends and combo not in _PASTE_KEYS and not ran:
                 self._pressed(cu["keys"], where, cancelled)
             verify_key = _is_quick_key(asked)
-            quick_sig = [None if (not verify_key or self._stale) else self._ax_signature(self.screen)]
-            out = self.call(cu, again=(lambda: quick_sig.__setitem__(0, self._ax_signature(self.screen))) if verify_key else None)
+            quick_sig = None if (not verify_key or self._stale) else self._ax_signature(self.screen)
+            out = self.call(cu)
             if verify_key:
-                self._quick_before = (quick_sig[0], self.clock())
+                self._quick_before = (quick_sig, self.clock())
             if where and ran:
                 self._ended()
                 if not ends:   # Ctrl+O brings the next command, Alt+A keeps this one

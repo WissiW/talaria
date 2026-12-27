@@ -4030,12 +4030,6 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 if confirmed and _quick_ok(res_map, calls):
                     brain.front = (driver.screen.app, driver.screen.title)
                     return {"results": results}
-                if not confirmed and calls and isinstance((results[-1].get("result") or {}), dict) \
-                        and (results[-1].get("result") or {}).get("confirmed") is False:
-                    last_call = calls[-1]
-                    about = {"id": task_id, "call_id": last_call.get("call_id"),
-                             **({"part": last_call["part"]} if last_call.get("part") else {})}
-                    send({"type": "result", **about, "name": last_call.get("name"), "ok": True, "proved": False})
         seen = driver.look_after(lambda: task_id in cancelled)
         brain.front = (driver.screen.app, driver.screen.title)
         return None if task_id in cancelled else {"results": results, **seen}

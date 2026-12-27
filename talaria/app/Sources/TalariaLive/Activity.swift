@@ -571,14 +571,15 @@ final class Activity: ObservableObject {
 
     // MARK: For Hermes
 
-    func snapshot() -> [String: Any] {
+    /// `permissions`: just asked, else macOS is asked here.
+    func snapshot(permissions: [String: Bool]? = nil) -> [String: Any] {
         var out: [String: Any] = [
             "running": true, "mode": (mode == .behind ? .acting : mode).rawValue, "phase": "\(phase)", "status": dropped && !failed ? L("Reconnexion…") : waiting.isEmpty ? status : waiting, "mic": micOn, "guided": guided,
             "you": you.trimmingCharacters(in: .whitespaces), "said": said.trimmingCharacters(in: .whitespaces),
             "note": note, "action": action, "model": model, "turn": shownTurn,
             "confirm_seconds": Int(Settings.shared.data.confirmSeconds.rounded()),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-            "update": update, "permissions": Permissions.state(),
+            "update": update, "permissions": permissions ?? Permissions.state(),
             "items": Array(record.suffix(120)),   // the page may be in the next picture of the screen
             "brain": brain, "choosing": choosing, "choice": choice, "choice_error": choiceError, "color_error": colorError,
             "plan": plan.stages.map { ["text": $0.text, "state": $0.state.rawValue] }, "why": plan.why,

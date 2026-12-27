@@ -1646,6 +1646,21 @@ enum SelfTest {
         wait(1)
         check("Lus, ils s'en vont", !look { behind.pill.testVisible() }, "")
 
+        // Off the screen, macOS would still have it drawn, sixty times a second, until the app closes.
+        func alive() -> Bool { look { behind.activity.phase == .live } }
+        func rests() -> Bool { for _ in 0..<40 where alive() { wait(0.05) }; return !alive() }
+        let away = rests()
+        let shows = look { () -> Bool in behind.note("Première"); return behind.activity.phase == .live }
+        wait(0.4)
+        let lasts = alive()
+        let leaving = look { () -> Bool in behind.tuck(); let still = behind.activity.phase == .live; behind.note("Rappelée"); return still }
+        wait(0.4)
+        let back = alive() && text() == "Rappelée"
+        look { behind.tuck() }
+        let again = rests()
+        check("Rangée, elle ne se dessine plus ; elle est vivante dès sa première image, aussi rappelée pendant qu'elle s'en va",
+              away && shows && lasts && leaving && back && again, "\(away), \(shows), \(lasts), \(leaving), \(back), \(again)")
+
         // What they asked for is ready at once: their words are read for a second (0.2 s here), not three.
         fresh()
         press(); hold(1); letGo(); look { ear.onEnd?(.words("quelle heure est-il")) }
@@ -8452,9 +8467,78 @@ enum SelfTest {
         let nothing = files(), items = state()["items"] as? [[String: Any]]
         check("Effacer prend aussi la trace et ce que la page montre encore", some == ["1002.journal", "1002.json"] && nothing.isEmpty && items?.isEmpty == true && state()["you"] as? String == "", "\(some), \(nothing), \(items?.count ?? -1)")
 
+        linkCases(folder)
+
         let quits = ask("quit")["ok"] as? Bool
         Thread.sleep(forTimeInterval: 0.4)
         check("Fermée par Hermes : elle répond, puis s'en va", quits == true && left == 1, "\(left)")
+    }
+
+    /// The page in Hermes hears of each change, and nothing is worked out while there is none. `folder`: the settings' own, for this trial.
+    @_optimize(none) private static func linkCases(_ folder: URL) {
+        /// A page that listens, as the one in Hermes.
+        final class Page {
+            let link = socket(AF_UNIX, SOCK_STREAM, 0)
+            private let lines = Locked(Data())
+            init(_ path: String) {
+                var address = sockaddr_un()
+                address.sun_family = sa_family_t(AF_UNIX)
+                withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8).prefix($0.count - 1)) }
+                let joined = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(link, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+                guard joined == 0 else { return }
+                _ = "{\"cmd\":\"watch\"}\n".withCString { write(link, $0, strlen($0)) }
+                Thread.detachNewThread { [link, lines] in
+                    var chunk = [UInt8](repeating: 0, count: 65_536)
+                    while case let count = read(link, &chunk, chunk.count), count > 0 { lines.withLock { $0.append(contentsOf: chunk[0..<count]) } }
+                }
+            }
+            var told: [[String: Any]] { lines.withLock { $0 }.split(separator: 10).compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } }
+            var words: [String] { told.compactMap { $0["status"] as? String } }
+            func leave() { shutdown(link, SHUT_RDWR) }
+        }
+        let asked = Locked((times: 0, main: 0))
+        let link = DispatchQueue.main.sync { () -> ControlServer in
+            let link = ControlServer { _, _ in ["ok": true] }
+            let real = link.state
+            link.state = { asked.withLock { $0.times += 1; if Thread.isMainThread { $0.main += 1 } }; return real() }
+            link.start()
+            Activity.shared.begin()
+            Activity.shared.asked("Ouvre Notes")
+            return link
+        }
+        func says(_ status: String, told: Bool = true) { DispatchQueue.main.sync { Activity.shared.status = status; if told { link.publish() } } }
+        func times() -> Int { asked.withLock { $0.times } }
+        func until(_ done: () -> Bool) -> Bool { for _ in 0..<250 where !done() { usleep(20_000) }; return done() }
+        let path = folder.appendingPathComponent("link/control.sock").path
+
+        for number in 1...5 { says("seul \(number)"); usleep(50_000) }
+        check("Aucune page n'écoute : son état n'est pas préparé", times() == 0, "\(times()) fois")
+        let first = Page(path)
+        let came = until { !first.told.isEmpty }, whole = first.told.last ?? [:]
+        check("Une page qui arrive reçoit tout, à jour", came && first.words == ["seul 5"] && (whole["items"] as? [Any])?.count == 1 && (whole["permissions"] as? [String: Bool])?.count == 3, "\(first.words), \(whole.count) éléments")
+        says("un")
+        _ = until { first.words.last == "un" }
+        says("un")
+        usleep(200_000)
+        check("… puis chaque changement, une fois", first.words == ["seul 5", "un"], "\(first.words)")
+        says("deux", told: false)
+        let second = Page(path)
+        _ = until { !second.told.isEmpty }
+        says("un")
+        check("Revenu à l'état d'avant : la page qui en a vu un autre le reçoit", until { second.words == ["deux", "un"] && first.words.last == "un" }, "\(first.words), \(second.words)")
+        DispatchQueue.main.sync { for number in 1...200 { Activity.shared.status = "vite \(number)"; link.publish() } }
+        check("Beaucoup de changements à la fois : les deux pages finissent sur le dernier", until { [first, second].allSatisfy { $0.words.last == "vite 200" } }, "\(first.words.count) et \(second.words.count) états")
+        check("Le fil qui dessine la capsule n'attend pas les réponses de macOS", times() > 0 && asked.withLock { $0.main } == 0, "\(times()) fois")
+        first.leave(); second.leave()
+        usleep(300_000)
+        let before = times()
+        says("parties")
+        usleep(100_000)
+        check("Les pages parties, plus rien n'est préparé", times() == before, "\(times() - before) fois")
+        let third = Page(path)
+        check("… et la suivante reçoit l'état du moment", until { third.words == ["parties"] }, "\(third.words)")
+        third.leave()
+        DispatchQueue.main.sync { link.stop(); Activity.shared.ended(); Activity.shared.status = "" }
     }
 
     /// Talaria opens with the Mac: silent at start-up, on by itself once, then as the person wants. The Mac's list is a stand-in.

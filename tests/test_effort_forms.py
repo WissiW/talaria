@@ -170,6 +170,23 @@ def test_kimi_has_levels_or_a_switch_never_both(monkeypatch, model, effort, sent
     assert calls == [sent]
 
 
+@pytest.mark.parametrize("model, effort, sent", [
+    ("glm-5.4", "low", {"reasoning_effort": "low"}),
+    ("glm-5.4", "none", {"reasoning_effort": "low"}),   # it always thinks, and refuses « disabled »
+    ("glm-5.2", "none", {"extra_body": {"thinking": {"type": "disabled"}}}),
+])
+def test_glm_5_4_has_the_levels_of_5_3(monkeypatch, model, effort, sent):
+    """Its documentation says so; this Hermes knows GLM up to 5.3."""
+    def said(config, name):
+        if "glm-5.3" in name:
+            return {"thinking": {"type": "enabled"}}, {"reasoning_effort": config["effort"] if config["enabled"] else "low"}
+        return {"thinking": {"type": "enabled" if config["enabled"] else "disabled"}}, {}
+    hermes(monkeypatch, said)
+    made, calls = client(base_url="https://api.z.ai/api/paas/v4/")
+    ask(made, "zai", effort, model=model)
+    assert calls == [sent]
+
+
 @pytest.mark.parametrize("effort, sent", [("low", USUAL), ("none", OFF)])
 def test_hermes_own_translators_keep_the_usual_form(monkeypatch, effort, sent):
     hermes(monkeypatch, top)

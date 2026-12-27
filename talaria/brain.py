@@ -3159,7 +3159,8 @@ def effort_fields(client: Any, provider: str, model: str, effort: str) -> dict[s
         profile = get_provider_profile(provider)
         body, top = {}, {}
         if profile is not None:
-            body, top = profile.build_api_kwargs_extras(reasoning_config=asked, supports_reasoning=True, model=model, base_url=url,
+            known = model.replace("glm-5.4", "glm-5.3")   # the same levels in Z.AI's documentation, a name Hermes does not have yet
+            body, top = profile.build_api_kwargs_extras(reasoning_config=asked, supports_reasoning=True, model=known, base_url=url,
                                                         **({"lmstudio_reasoning_options": []} if provider == "lmstudio" else {}))
             body = {**(profile.build_extra_body(model=model, base_url=url, reasoning_config=asked) or {}), **(body or {})}
         if "reasoning" in body:

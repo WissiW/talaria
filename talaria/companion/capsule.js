@@ -179,7 +179,7 @@ function render () {
     const { ask, control, text, long } = state.countdown
     confirmBox.toggleAttribute('data-long', Boolean(long))
     confirmBox.hidden = false
-    const nextConfirm = tied(control ? `${text} — ${control}` : text)
+    const nextConfirm = tied(text) + (control ? ` — ${control}` : '')   // the control: to the letter
     if (confirmText.textContent !== nextConfirm) confirmText.textContent = nextConfirm
     // Fill the assertive alert only when the voice does not handle the question (avoids double-reading and mic echo).
     const voiceAsked = Boolean(ask && !state.writing && !state.quiet)

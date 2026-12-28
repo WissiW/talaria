@@ -132,7 +132,7 @@ def validate_steps(steps: Any, max_steps: int) -> Optional[str]:
 def run_batch(
     args: dict[str, Any], *, dispatch: Dispatch, policy: Policy, screen: Callable[[], ScreenState],
     record_capture: Callable[[Any], None], interrupted: Callable[[], bool], hooks_active: bool,
-    max_steps: int = 12, guided: bool = False, guided_delay: float = 1.2, stop_on_unverified: bool = False, typed: bool = False,
+    max_steps: int = 12, guided: bool = False, guided_delay: float = 1.2, stop_on_unverified: bool = False, typed: Any = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Any:
     """``hooks_active``: the dispatch path runs Hermes's pre_tool_call hooks (Talaria's included), so a step that
@@ -148,6 +148,9 @@ def run_batch(
 
     start = screen()
     app, device = start.app or None, start.device or None
+    asks = check({"action": "run_steps", "steps": [{**step, "action": str(step["action"]).strip().lower()} for step in steps]}, start, policy, typed)
+    if asks is not None and asks.kind == "several":
+        return json.dumps({"ok": False, "error": asks.message})
 
     def capture(mode: str) -> Any:
         call: dict[str, Any] = {"action": "capture", "mode": mode}

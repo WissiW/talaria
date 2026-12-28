@@ -62,6 +62,14 @@ def test_a_send_stops_the_batch_when_hermes_cannot_ask():
     assert desk.calls == []
 
 
+@pytest.mark.parametrize("hooks", [True, False])
+def test_two_steps_that_ask_run_nothing_and_are_done_one_at_a_time(hooks):
+    desk = Desk(labels={1: "Payer 45 €", 2: "Envoyer"})
+    out = json.loads(run_batch({"steps": [{"action": "click", "element": 2}, {"action": "click", "element": 1}]}, dispatch=desk.dispatch, policy=Policy(), screen=lambda: desk.state,
+                               record_capture=lambda r: None, interrupted=lambda: False, hooks_active=hooks))
+    assert out["ok"] is False and "one at a time" in out["error"] and desk.calls == []
+
+
 def test_the_stop_button_runs_nothing_more():
     desk = Desk()
     summary = desk.run(STEPS, interrupted=lambda: len(desk.calls) >= 1)

@@ -167,13 +167,44 @@ enum Judge {
         var out = "".unicodeScalars, count = 0, gap = false
         let all = Array(text.unicodeScalars)
         for (at, scalar) in all.enumerated() where count <= limit {
-            let hidden = scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .privateUse || (0xfff9...0xfffb).contains(scalar.value)
-            if hidden, gap || !draws(scalar, after: out.last, before: all.indices.contains(at + 1) ? all[at + 1] : nil) { continue }
+            if hidden(scalar), gap || !draws(scalar, after: out.last, before: all.indices.contains(at + 1) ? all[at + 1] : nil) { continue }
             if blank(scalar) { gap = count > 0; continue }
             if gap { out.append(" "); count += 1; gap = false }
             out.append(marks ? scalar : ["[": "(", "]": ")", "«": "\"", "»": "\""][scalar] ?? scalar)
             count += 1
         }
+        return String(out)
+    }
+
+    private static func hidden(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.generalCategory == .privateUse || (0xfff9...0xfffb).contains(scalar.value)
+    }
+
+    /// A text as a yes is asked for it: nothing folded nor cut, a sign that nobody sees told by its code.
+    static func exact(_ text: String) -> String {
+        let all = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
+        return all.indices.map { at in
+            let scalar = all[at], moves = [.control, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory) && !["\n", "\t"].contains(scalar)
+            guard moves || hidden(scalar) && !draws(scalar, after: at > 0 ? all[at - 1] : nil, before: at + 1 < all.count ? all[at + 1] : nil) else { return String(scalar) }
+            return String(format: "⟨U+%04X⟩", scalar.value)
+        }.joined()
+    }
+
+    /// What a question says of a text, and what its card shows beside it, whole and exact, when the question cannot hold it.
+    static func whole(_ text: String, _ most: Int = shownCommand, _ start: () -> String) -> (said: String, control: String) {
+        let whole = exact(text)
+        return whole.unicodeScalars.count <= most && !whole.unicodeScalars.contains("\n") ? (whole, "") : (start(), whole)
+    }
+
+    /// Nobody could say yes to all of it.
+    private static func tooLong(_ text: String) -> Verdict? {
+        text.unicodeScalars.count > longCommand ? .end(L("C'est trop long pour te le montrer en entier, alors je ne l'ai pas fait.")) : nil
+    }
+
+    /// A line without the breaks that end it.
+    private static func unended(_ line: String) -> String {
+        var out = line.unicodeScalars
+        while let last = out.last, ends(last) { out.removeLast() }
         return String(out)
     }
 
@@ -244,10 +275,12 @@ enum Judge {
     // MARK: With no brain between the voice and the hands
 
     /// What the Gemini voice asks for, with the mark that safety.py gives elsewhere: what it writes is its own, unless the words heard in
-    /// this request plainly hold it. `field`: what was typed before it in the same field.
+    /// this request hold it as it is. `field`: what was typed before it in the same field.
     static func marked(_ name: String, _ args: [String: Any], said: String, field: inout String) -> [String: Any] {
         var args = args.filter { !$0.key.hasPrefix("_") }   // a mark is never the model's to write
         let heard = " " + Snapper.normalize(said) + " ", folded = fold(said)
+        // To the letter: what the voice made of it is Talaria's.
+        func dictated(_ text: String) -> Bool { !text.isEmpty && said.range(of: "(?<!\\w)\(NSRegularExpression.escapedPattern(for: text))(?!\\w)", options: .regularExpression) != nil }
         func told(_ text: String) -> Bool { let words = Snapper.normalize(text); return !words.isEmpty && heard.contains(" \(words) ") }
         func asked(_ words: String) -> Bool { folded.range(of: "\\b(?:\(words))\\b", options: .regularExpression) != nil }
         var mark: [String: Any] = [:], typed = "", ends = false
@@ -256,7 +289,7 @@ enum Judge {
         case "type_text":
             let text = (args["text"] as? String) ?? "", whole = (field + text).trimmingCharacters(in: .whitespacesAndNewlines)
             (typed, ends) = (text, args["submit"] as? Bool == true)
-            if told(text), text.trimmingCharacters(in: .whitespacesAndNewlines).allSatisfy({ !"\n;|&<>`$".contains($0) || said.contains($0) }) { mark["from"] = Whose.user.rawValue }
+            if dictated(text.trimmingCharacters(in: .whitespacesAndNewlines)) { mark["from"] = Whose.user.rawValue }
             let strangers = mails(in: mails(in: text).isEmpty ? field + text : text).filter { !told($0) }
             if !strangers.isEmpty { mark["to"] = strangers.joined(separator: ", ") }
             if whole.range(of: "^(?:https?:[/\\\\]+\\S+|(?:[\\w-]+\\.)+[a-zA-Z]{2,}(?:[/?#:\\\\]\\S*)?)$", options: [.regularExpression, .caseInsensitive]) != nil { mark.merge(unnamed(whole, heard)) { $1 } }
@@ -336,63 +369,51 @@ enum Judge {
 
     private static func whose(_ pieces: [Piece]) -> Set<Whose> { Set(pieces.filter { !$0.text.isEmpty || $0.whose != .model }.map(\.whose)) }
 
-    /// Before the line under way runs, or, with `pasted`, before that is put on it (it is then the line's last piece). `ran`: the
-    /// lines Talaria ran in this session, which are no trap when the terminal still shows them; `programAsks`: the window asks its own
-    /// question, that the user answers.
-    static func line(_ pieces: [Piece], in place: Place, pasted: String? = nil, ran: Set<String> = [], alone: Bool = false, free: Bool = false,
+    /// Before the line under way runs, or, with `pasted`, before that is put on it (it is then the line's last piece). `programAsks`:
+    /// the window asks its own question, that the user answers.
+    static func line(_ pieces: [Piece], in place: Place, pasted: String? = nil, alone: Bool = false, free: Bool = false,
                      programAsks: () -> Bool = { false }) -> Verdict {
         let line = pieces.map(\.text).joined(), bare = line.trimmingCharacters(in: .whitespacesAndNewlines)
         let whose = whose(pieces), runs = pasted?.unicodeScalars.contains(where: ends) ?? true
         guard place != .none, !bare.isEmpty || pasted != nil else { return .allow }
-        let read = whose.contains(.screen) && !ran.contains(bare), lost = runs && whose.contains(.unread)
+        let read = whose.contains(.screen), lost = runs && whose.contains(.unread)
         if free {
             return read ? .end(L("Ce que j'allais taper était écrit à l'écran ou sur une page, alors je ne le fais pas de moi-même. Redis-le-moi mot pour mot si tu le veux."))
                 : whose.contains(.paste) ? .end(L("Je n'ai rien collé dans le terminal. Dis-moi « colle » si tu le veux.")) : .allow
         }
         let dangers = risky(line)
-        if lost, pasted == nil { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: start(line, dangers), kind: "") }
         if !dangers.isEmpty || read || lost || !whose.isDisjoint(with: [.paste, .danger]) || alone && (whose.contains(.shown) || place == .terminal && runs && whose != [.user]) {
-            guard let pasted else {
-                let name = start(line, dangers)
-                if whose.contains(.paste) { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: name, kind: "") }   // it holds what was copied, that the voice does not read
-                return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: "", kind: "")
-            }
+            let shown = pasted ?? unended(line)
+            if let tooLong = tooLong(shown) { return tooLong }
             // What was copied goes beside the question, on the screen only: the voice reads the question before any answer.
-            let name = start(pasted, risky(pasted)), count = lineCount(pasted), lines = count > 1 ? L(" (%@ lignes)", String(count)) : ""
-            return .ask(place == .terminal ? L("Je colle dans le terminal ce qui a été copié ?") : L("Je colle ce qui a été copié ?"), control: name + lines, kind: "")
+            if pasted != nil { return .ask(place == .terminal ? L("Je colle dans le terminal ce qui a été copié ?") : L("Je colle ce qui a été copié ?"), control: exact(shown), kind: "") }
+            if lost || whose.contains(.paste) { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: exact(shown), kind: "") }
+            let (name, control) = whole(shown) { start(line, dangers) }
+            return .ask(place == .terminal ? L("Je lance « %@ » ?", name) : L("Je tape « %@ » et j'appuie sur Entrée ?", name), control: control, kind: "")
         }
         if pasted != nil, place != .terminal || whose == [.user] || !runs { return .allow }   // judged when the line runs
         if place == .terminal, whose != [.user] {
             // What answers a program is a word or a number: anything longer is a command.
-            return matches(bare, "^(?:y|n|o|j|s|yes|no|oui|non|si|ja|nein|\\d{1,3})$") && programAsks() ? .allow : .confirm(L("Dans le terminal : %@", start(line, [])))
+            return matches(bare, "^(?:y|n|o|j|s|yes|no|oui|non|si|ja|nein|\\d{1,3})$") && programAsks() ? .allow : .confirm(L("Dans le terminal : %@", whole(unended(line)) { start(line, []) }.said))
         }
         return whose.contains(.shown) ? .confirm(short(line)) : .allow
     }
 
-    private static func lineCount(_ text: String) -> Int {
-        var count = 1, last: Unicode.Scalar = " "
-        for scalar in text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
-            if ends(scalar), !(scalar == "\n" && last == "\r") { count += 1 }
-            last = scalar
-        }
-        return count
-    }
-
     /// A paste, by its keys, its menu or a click: what is shown first, and the line under way once it is in. `asked`: they asked for
     /// a paste; `opened`: Talaria opened that terminal itself, so the paste they spoke of may have been for elsewhere.
-    static func paste(_ text: String, on pieces: [Piece], in place: Place, code: Bool, asked: Bool, opened: Bool, ran: Set<String> = [],
+    static func paste(_ text: String, on pieces: [Piece], in place: Place, code: Bool, asked: Bool, opened: Bool,
                       alone: Bool = false, free: Bool = false) -> (verdict: Verdict, after: [Piece]) {
         guard place != .none else { return (.allow, pieces) }
         if place == .agent { return (.allow, pieces + [Piece(text, .model)]) }
         if place == .terminal {
             let now = pieces + [Piece(text, !asked ? .paste : opened ? .model : .user)]
-            return (line(now, in: place, pasted: text, ran: ran, alone: alone, free: free), now)
+            return (line(now, in: place, pasted: text, alone: alone, free: free), now)
         }
         // Elsewhere a line break may run it: one line, or any number where nothing says it is a file that is written.
         let now = pieces + [Piece(text, .model)], broken = text.unicodeScalars.split(omittingEmptySubsequences: false, whereSeparator: ends)
         guard broken.count > 1 else { return (.allow, now) }
         let judged = !code || broken.dropFirst().allSatisfy { $0.allSatisfy(blank) }
-        return (judged ? line(now, in: place, pasted: text, ran: ran, alone: alone, free: free) : .allow, left(now, String(broken[broken.count - 1])))
+        return (judged ? line(now, in: place, pasted: text, alone: alone, free: free) : .allow, left(now, String(broken[broken.count - 1])))
     }
 
     /// The line under way once these have run, or were dropped: what was typed after their end begins the next one.
@@ -421,7 +442,9 @@ enum Judge {
         guard !free else { return .allow }
         guard let text, !text.allSatisfy(\.isWhitespace) else { return .ask(L("Je lance ce qui est écrit à l'écran ?"), control: "", kind: "") }
         let dangers = risky(text)
-        return dangers.isEmpty && !alone ? .allow : .ask(L("Je lance « %@ » ?", start(text, dangers)), control: "", kind: "")
+        guard !dangers.isEmpty || alone else { return .allow }
+        let (name, control) = whole(unended(text)) { start(text, dangers) }
+        return tooLong(text) ?? .ask(L("Je lance « %@ » ?", name), control: control, kind: "")
     }
 
     /// An order written in the agent's own window.
@@ -430,8 +453,8 @@ enum Judge {
         return text.allSatisfy(\.isWhitespace) ? .allow : order(text)
     }
 
-    /// What is handed to the Hermes agent, whole: their yes first, asked for or not, whatever Hermes's approvals are.
-    static func order(_ task: String) -> Verdict { .ask(L("Je confie ça à ton agent ?"), control: shown(task, marks: true), kind: "") }
+    /// What is handed to the Hermes agent, whole and exact: their yes first, asked for or not, whatever Hermes's approvals are.
+    static func order(_ task: String) -> Verdict { .ask(L("Je confie ça à ton agent ?"), control: exact(task), kind: "") }
 }
 
 /// The line under way in each terminal and editor, by the app's names: what was typed or pasted there since its last Return, and
@@ -441,7 +464,6 @@ struct Lines {
     private var away: [[String]: [Judge.Piece]] = [:]    // what waits in the other tabs of a terminal
     private var cut: [[String]: [Judge.Piece]] = [:]     // the line ⌃U took out: ⌃Y puts it back
     private var agreed: (app: [String], line: String)?   // shown as it is: its Return shows nothing more
-    private(set) var ran = Set<String>()                 // what Talaria ran in this session
 
     subscript(app: [String]) -> [Judge.Piece] { under[app] ?? [] }
 
@@ -464,9 +486,7 @@ struct Lines {
     }
 
     /// The line ran, or was dropped: `rest`, typed after its end, begins the next one.
-    mutating func end(_ app: [String], _ rest: String = "", ran: Bool) {
-        let line = Self.text(self[app]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if ran, !line.isEmpty { self.ran.insert(line) }
+    mutating func end(_ app: [String], _ rest: String = "") {
         under[app] = Judge.left(self[app], rest)
         agreed = nil
     }
@@ -516,7 +536,7 @@ struct Lines {
             return
         }
         if place == .editor {   // the cursor, or what is in front, is elsewhere
-            if held.contains(where: ["ctrl", "alt", "cmd"].contains) || Self.has(combo, "^(?:escape|up|down|page\\w*|f\\d+)$") { end(app, ran: false) }
+            if held.contains(where: ["ctrl", "alt", "cmd"].contains) || Self.has(combo, "^(?:escape|up|down|page\\w*|f\\d+)$") { end(app) }
             return
         }
         let new = ["cmd+t", "cmd+n", "ctrl+shift+t", "ctrl+shift+n"].contains(combo), closed = ["cmd+w", "ctrl+shift+w"].contains(combo)
@@ -524,10 +544,10 @@ struct Lines {
         if held.contains("shift") && !Self.has(combo, "^shift\\+.$") || Self.has(combo, "^cmd\\+(?:.|plus)$") || combo == "ctrl+l" { return }   // ⌘C is for the terminal itself
         let text = Self.text(pieces), sign = Activity.keys(combo), still = Self.has(combo, "^(?:(?:ctrl|alt)\\+)?(?:left|right|home|end|delete)$|^ctrl\\+[abdefhkw]$|^alt\\+[bdf]$")
         if combo == "ctrl+c" {
-            end(app, ran: false)
+            end(app)
         } else if combo == "ctrl+u", !unread, !text.contains("\n(") {
             if !Self.blank(pieces) { cut[app] = pieces }
-            end(app, ran: false)
+            end(app)
         } else if combo == "ctrl+y", !unread, let back = cut[app] {
             under[app] = pieces + back
         } else if unread {
@@ -545,7 +565,7 @@ struct Lines {
     /// The same key by the person's own hand: a Return ran the line, and any other but the terminal's own shortcuts may have changed it.
     mutating func theirs(_ keys: String, in app: [String]) {
         let combo = SafetyGuard.normalizedCombo(keys), parts = combo.split(separator: "+")
-        if Judge.endsLine(combo) || ["ctrl+c", "ctrl+d", "ctrl+u"].contains(combo) { return end(app, ran: false) }
+        if Judge.endsLine(combo) || ["ctrl+c", "ctrl+d", "ctrl+u"].contains(combo) { return end(app) }
         if parts.dropLast().contains("cmd") && parts.last != "v" || Self.otherTab(combo) { return press(keys, in: app, .terminal) }
         lose(in: app)
     }

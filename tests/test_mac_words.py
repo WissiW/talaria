@@ -71,7 +71,7 @@ def test_what_is_shown_of_a_gesture_is_said_the_same_on_the_mac():
     table = rows()
     for key, french in (("ask_send_keys", "J'appuie sur %@ pour envoyer ?"), ("ask_delete_keys", "J'appuie sur %@ pour supprimer ?"),
                         ("ask_return", "Ça peut cliquer sur « %@ » : j'appuie sur Entrée ?"), ("open_site", "J'ouvre %@"), ("ask_site", "J'ouvre « %@ » ?"),
-                        ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("lines", " (%@ lignes)"),
+                        ("run", "Dans le terminal : %@"), ("ask_run", "Je lance « %@ » ?"), ("ask_type", "Je tape « %@ » et j'appuie sur Entrée ?"), ("not_shown", SPOKEN["not_shown"]["fr"]),
                         ("unsaid_command", SPOKEN["unsaid_command"]["fr"]),
                         ("unsaid_paste", SPOKEN["unsaid_paste"]["fr"]), ("unsent", SPOKEN["unsent"]["fr"]), ("add_person", "J'ajoute %@"), ("window_gone", "Je ne retrouve plus la fenêtre dont tu parlais."),
                         ("ask_agent", "Je confie ça à ton agent ?"),

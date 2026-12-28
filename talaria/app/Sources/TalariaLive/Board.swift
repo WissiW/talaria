@@ -220,7 +220,7 @@ struct Board {
             switch step {
             case .write(let text, let box): return L("« %@ » : %@", Self.called(box), text)
             case .read(let place, _) where place.kind == .tick: return L("Déjà coché : « %@ ».", Self.called(place))
-            case .read(let box, let text): return L("Déjà écrit, « %@ » : %@", Self.called(box), Judge.shown(text, marks: true))
+            case .read(let box, let text): return L("Déjà écrit, « %@ » : %@", Self.called(box), Judge.exact(text))
             case .press(let place), .wait(let place):
                 let asked = around(place, front)?.asked.map { Judge.shown($0, limit: 80) }.map { $0.count > 80 ? $0.prefix(78) + "…" : $0 } ?? []
                 return (asked.isEmpty ? "" : L("La page dit : « %@ ».", asked.map(Self.bare).joined(separator: " · ")) + "\n") + L("J'appuie sur « %@ ».", Self.called(place))

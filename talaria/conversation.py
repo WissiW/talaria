@@ -19,7 +19,7 @@ _KEEPS_RE = re.compile(r"(?:keep|go back|back|save|garder|conserver|enregistrer|
 
 
 class Asked(NamedTuple):
-    kind: str         # "block", "approve", or "unread": nothing tells what it does
+    kind: str         # "block", "approve", "unread": nothing tells what it does, or "several": more than one step asks
     message: str
     about: str = ""   # "send", "pay", "delete" or "allow"
     label: str = ""   # of the control it is about
@@ -47,14 +47,14 @@ def done(result: Any) -> bool:
     return isinstance(said, dict) and said.get("ok") is True
 
 
-def check(args: dict[str, Any], screen: ScreenState, policy: Policy, typed: bool = False) -> Optional[Asked]:
+def check(args: dict[str, Any], screen: ScreenState, policy: Policy, typed: Any = False) -> Optional[Asked]:
     """``typed``: something typed since the last send may still be there: « Répondre » then sends it."""
     action = str(args.get("action") or "").strip().lower()
     if action == "run_steps":
         return _steps(args.get("steps"), screen, policy, typed)
     if action == "program":
         return _program(str(args.get("code") or ""), screen, policy)
-    rails = policy.check_computer_use(args, target_app=screen.app or None, target_title=screen.title, label_for=screen.labels.get, labels_at=screen.labels_at)
+    rails = policy.check_computer_use(args, target_app=screen.app or None, target_title=screen.title, label_for=screen.name, labels_at=screen.labels_at)
     if rails is not None and rails[0] == "block":
         return Asked(*rails)
     asked = _clicks(args, screen, policy, typed) if action in CLICK_ACTIONS else _drops(args, screen) if action == "drag" else _presses(args, screen)
@@ -64,8 +64,9 @@ def check(args: dict[str, Any], screen: ScreenState, policy: Policy, typed: bool
     return Asked(*rails, "send" if action == "type" or action == "key" and keys.endswith("return") else "")
 
 
-def _steps(steps: Any, screen: ScreenState, policy: Policy, typed: bool) -> Optional[Asked]:
-    """Hermes runs them without coming back here: one that is refused refuses them all, one that asks asks for them all."""
+def _steps(steps: Any, screen: ScreenState, policy: Policy, typed: Any) -> Optional[Asked]:
+    """Hermes runs them without coming back here: one that is refused refuses them all, one that asks asks for them all.
+    Two that ask are refused: a yes is for one thing."""
     first = None
     for step in steps if isinstance(steps, list) else []:
         if not isinstance(step, dict):
@@ -73,7 +74,9 @@ def _steps(steps: Any, screen: ScreenState, policy: Policy, typed: bool) -> Opti
         if (said := check(step, screen, policy, typed)) is not None:
             if said.kind != "approve":
                 return said
-            first = first or Asked("approve", said.message)   # for these very steps
+            if first is not None:
+                return Asked("several", "Talaria: more than one of these steps needs the user's yes. Nothing was done. Do them one at a time, each in its own computer_use call.")
+            first = said
         typed = typed or writes(step)
     return first
 
@@ -106,7 +109,7 @@ def _under(args: dict[str, Any], screen: ScreenState) -> Optional[list[Named]]:
     return controls[:1] + [(kind, label) for kind, label in controls[1:] if kind in ("bouton", "lien", "menu", "contrôle")]
 
 
-def _clicks(args: dict[str, Any], screen: ScreenState, policy: Policy, typed: bool) -> Optional[Asked]:
+def _clicks(args: dict[str, Any], screen: ScreenState, policy: Policy, typed: Any) -> Optional[Asked]:
     if args.get("action") == "right_click" or args.get("button") == "right":   # opens a menu
         return None
     under = _under(args, screen)
@@ -190,13 +193,3 @@ def _said(needs: str, label: str, words: str = "") -> Asked:
     if label:
         return Asked("approve", f"Talaria: “{cover(label)}” {does}" + (f": {asks}" if asks else "") + ". Confirm before it runs.", needs, label)
     return Asked("approve", f"Talaria: {asks or 'the window in front asks for something'}, and this key may answer yes: it then {does}. Confirm before it runs.", needs)
-
-
-def key(app: str, title: str, screen: ScreenState, args: dict[str, Any], asked: Asked) -> str:
-    """What an « Always » is for. The same send button again is the same thing; anything else, only in the same window."""
-    what = [app, asked.label or canon_keys(str(args.get("keys") or "")) or str(args.get("action") or "")]
-    if asked.about != "send":
-        what += [title, *sorted(screen.labels.values())]
-        if not asked.label:
-            what.append(json.dumps(args, sort_keys=True, default=str))
-    return "\n".join(what)

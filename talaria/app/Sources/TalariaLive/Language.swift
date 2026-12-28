@@ -398,8 +398,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Shall I type “%@” and press Enter?", "¿Escribo «%@» y pulso Intro?", "Soll ich „%@“ eintippen und Enter drücken?"),
     "Je colle ce qui a été copié ?":
         ("Shall I paste what was copied?", "¿Pego lo que se ha copiado?", "Soll ich das Kopierte einfügen?"),
-    " (%@ lignes)":
-        (" (%@ lines)", " (%@ líneas)", " (%@ Zeilen)"),
+    "C'est trop long pour te le montrer en entier, alors je ne l'ai pas fait.":
+        ("This is too long to show you in full, so I did not do it.", "Es demasiado largo para enseñártelo entero, así que no lo he hecho.", "Das ist zu lang, um es dir ganz zu zeigen, also habe ich es nicht gemacht."),
     "Je colle dans le terminal ce qui est sélectionné ?":
         ("Shall I paste what is selected into the terminal?", "¿Pego en el terminal lo que está seleccionado?", "Soll ich das Ausgewählte ins Terminal einfügen?"),
     "Je lance ce qui est écrit à l'écran ?":

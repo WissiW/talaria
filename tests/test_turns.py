@@ -1,5 +1,7 @@
 """« Turn by turn »: Hermes writes down what they say and says the answers, with what is set there (`ctx.media`)."""
 import base64
+import json
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -9,9 +11,11 @@ import pytest
 import yaml
 
 from talaria import brain, commands, live_rtc
+from talaria.setup_steps import HANDS
 from tests.hermes_voice import Hermes
-from tests.test_behind import VOICE, App, hears, reply
+from tests.test_behind import VOICE, App, Talk, hears, reply
 from tests.test_brain_tools import CARD
+from tests.test_driver import Hands
 from tests.test_voice_accounts import App as Plain
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -161,6 +165,59 @@ def test_without_hermes_s_tools_a_sentence_is_not_heard_and_it_is_said(monkeypat
     assert app.over.wait(5)
 
 
+# ── Both together ────────────────────────────────────────────────────────────
+# The app's own side (companion/lib/session.js, turns.js), ten times faster. Its microphone hears one of `said` each time it opens, then nobody:
+# the words themselves stand for their sound.
+CAPSULE = """
+const { Session } = require(process.argv[1] + '/session'), { Turns } = require(process.argv[1] + '/turns')
+const said = process.argv.slice(2), nothing = () => {}, some = own => new Proxy(own, { get: (_, name) => own[name] || nothing })
+const send = message => process.stdout.write(JSON.stringify(message) + '\\n')
+const clock = () => Date.now() * 10, later = (work, ms) => setTimeout(work, ms / 10), brain = some({ send, running: () => true })
+let mic = {}
+const page = some({
+  'turns:listen': id => {
+    const words = said.shift()
+    let beats = 0
+    mic = { id, words, beat: setInterval(() => turns.onLevel(words && !turns.begunAt && ++beats % 5 > 2 ? 0.1 : 0.002), 10) }
+    send({ shown: 'mic', text: words || 'nobody' })
+  },
+  'turns:shut': keep => { clearInterval(mic.beat); if (keep) turns.onAudio({ id: mic.id, audio: Buffer.from(mic.words).toString('base64') }) },
+  'turns:sound': sound => send({ shown: 'sound', text: '', sound }),
+  'turns:end': id => later(() => turns.onPlayed({ id, ok: true }), 500)
+})
+const voice = some({ start: mic => turns.start(mic), close: () => turns.close(), speak: text => turns.speak(text), mute: muted => turns.mute(muted), cut: () => turns.cut(), listen: () => turns.listen() })
+const session = new Session({ brain, voice, clock, later, hermes: some({}), history: some({}), ui: some({ snap: async () => ({}) }) })
+const turns = new Turns({ brain, session, clock, later, page: (channel, payload) => page[channel](payload) })
+session.start()
+require('readline').createInterface({ input: process.stdin }).on('line', line => {
+  const message = JSON.parse(line)
+  if (message.type === 'ready') send({ shown: 'ready', text: 'ready' })
+  if (!turns.onBrain(message)) session.onBrain(message)
+})"""
+
+
+def test_the_app_and_the_brain_take_turns_a_question_then_a_send_and_its_spoken_yes(monkeypatch, tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("node is missing")
+    Hermes(monkeypatch, source=None, nous=False, config={"command_allowlist": [*HANDS]})   # its gestures are allowed
+    hears(monkeypatch, tmp_path, lambda path: Path(path).read_text(encoding="utf-8"))
+    speaker, hands = Speaker(pieces=(b"\x01\x02\x03", b"\x04")), Hands()
+    vars(App.media).update(stream_pcm=speaker.stream_pcm, synthesize=speaker.synthesize)
+    said = ["Quelle heure est-il à Tokyo ?", "Envoie-le", "Oui, envoie-le"]
+    send = ("click", {"element": 3, "label": "Envoyer", "intent": "send"})
+    with Talk(monkeypatch, reply("Vingt heures."), reply("", send), reply("C'est parti."), hands=hands, page=CAPSULE, about=said) as talk:
+        talk.app.driver.sleep, talk.app.driver.show = time.sleep, lambda message: print(json.dumps(message), file=talk.page.stdin, flush=True)
+        assert talk.until(said[2]) and not [c for c in hands.calls if c["action"] == "click"]   # the question was read first
+        assert talk.until("nobody"), talk.sent
+    sent = [m for m in talk.sent if m["type"] in ("token", "hear", "task", "say", "yes", "hush", "cancel")]
+    assert [m["type"] for m in sent] == ["token", "hear", "task", "say", "hear", "task", "say", "hear", "yes", "say"]
+    assert [m["text"] for m in sent if m["type"] == "task"] == said[:2] and [c["element"] for c in hands.calls if c["action"] == "click"] == [3]
+    assert speaker.texts == ["Vingt heures.", "J'envoie : « Inbox » ?", "C'est parti."]
+    sounds = [m["sound"] for m in talk.seen if m["shown"] == "sound"]
+    assert [(s["id"], s["rate"], base64.b64decode(s["pcm"])) for s in sounds] == [
+        (m["id"], 24000, piece) for m in sent if m["type"] == "say" for piece in (b"\x01\x02", b"\x03\x04")]
+
+
 # ── The choice of it ─────────────────────────────────────────────────────────
 @pytest.mark.parametrize("lang", LANGS)
 def test_an_app_not_updated_is_told_to_be(monkeypatch, lang):
@@ -185,9 +242,9 @@ def test_the_app_asks_which_voice_it_is_by_now(monkeypatch):
     assert app.over.wait(5)
 
 
-@pytest.mark.parametrize("lang, said", zip(LANGS, (
+@pytest.mark.parametrize("lang, said", list(zip(LANGS, (
     "Avec « Chacun son tour », la voix se règle dans Hermes.", "With “Turn by turn”, the voice is set in Hermes.",
-    "Con «Por turnos», la voz se elige en Hermes.", "Mit „Abwechselnd“ stellst du die Stimme in Hermes ein.")))
+    "Con «Por turnos», la voz se elige en Hermes.", "Mit „Abwechselnd“ stellst du die Stimme in Hermes ein."))))
 def test_its_voice_is_chosen_in_hermes(monkeypatch, lang, said):
     monkeypatch.setenv("TALARIA_LANG", lang)
     kept = {}

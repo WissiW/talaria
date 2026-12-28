@@ -1396,8 +1396,8 @@ def boom():
 class Talk:
     """The app's own side (companion/lib/behind.js, session.js) and `serve`, each hearing what the other really writes."""
 
-    def __init__(self, monkeypatch, *turns, hands):
-        self.page = subprocess.Popen(["node", "-e", BUBBLE, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib")],
+    def __init__(self, monkeypatch, *turns, hands, page=BUBBLE, about=()):
+        self.page = subprocess.Popen(["node", "-e", page, str(Path(__file__).parents[1] / "talaria" / "companion" / "lib"), *about],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
         self.late = threading.Timer(20, self.page.kill)
         self.late.start()

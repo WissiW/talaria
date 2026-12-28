@@ -641,11 +641,26 @@ test('a row whose key the state does not have is not shown', async () => {
 test('the voice one hears, with the one it starts with; Gemini Live waits for its key', async () => {
   const page = await open({ ...RUNNING, brain: { ...BRAIN, gemini_key: false, heard: 'marin' } })
   const items = all(page.row('Voix'), node => node.type === 'item')
-  assert.deepEqual(items.map(text), ['GPT-Live', 'Gemini Live', 'Cedar réglage de départ', 'Marin'])
-  assert.equal(items[1].props.disabled, true)
+  assert.deepEqual(items.map(text), ['Chacun son tour', 'GPT-Live', 'Gemini Live', 'Cedar réglage de départ', 'Marin'])
+  assert.deepEqual(items.slice(0, 3).map(item => Boolean(item.props.disabled)), [false, false, true])
   assert.match(text(page.row('Voix')), /Ajoute d'abord ta clé Gemini/)
   await page.press('Cedar')
   assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'heard', text: 'cedar' }])
+})
+
+test('turn by turn, on the three systems: no voice to choose here, and what one must know of it', async () => {
+  for (const language of LANGUAGES) {
+    for (const state of [RUNNING, PC, { ...PC, platform: 'linux' }]) {
+      const page = await open({ ...state, brain: { ...BRAIN, gemini_key: false } }, { language })
+      await page.press(page.words.turns)
+      assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'voice', text: 'turns' }])
+      page.state({ ...state, brain: { ...BRAIN, engine: 'turns', gemini_key: false, heard: '', heard_start: '', voices: [] } })
+      const row = page.row(page.words.voice), told = key => text(row).includes(plain(page.words[key]))
+      assert.equal(all(row, node => node.type === 'menu').length, 1, 'the service alone')
+      assert.equal(text(all(row, node => node.type === 'trigger')[0]), plain(page.words.turns))
+      assert.ok(told('voiceText') && told(state === RUNNING ? 'voiceTurns' : 'voiceTurnsPc') && !told(state === RUNNING ? 'voiceTurnsPc' : 'voiceTurns') && !told('voiceHermes'), text(row))
+    }
+  }
 })
 
 test('with Gemini Live, a Mac says what goes where; elsewhere the model still does the work', async () => {
@@ -788,6 +803,12 @@ test('an empty Hermes quota: what was answered, and the way out', async () => {
       assert.equal(text(page.find(node => has(node, 'tal-go'))[0]), plain(words.wayWrite), 'not « talk to it », which it cannot do')
       page.state({ ...out, brain: { ...BRAIN, engine: 'gemini' } })
       assert.ok(page.text().includes(plain(words.readyTitle)))
+      // Turn by turn, it speaks whatever the model: nothing of writing to it.
+      const turns = { ...BRAIN, engine: 'turns', voices: [] }
+      page.state({ ...out, brain: { ...turns, provider: 'openai-codex' } })
+      assert.ok(page.text().includes(plain(words.readyTitle)) && !page.text().includes(plain(words.writesText)))
+      page.state({ ...out, brain: turns })
+      assert.ok(page.text().includes(plain(words.quotaTitle)) && !page.text().includes(plain(words.quotaNote)))
       page.state({ ...PC, mode: 'error', status, brain: { ...BRAIN, engine: 'gemini' } })
       assert.ok(page.text().includes(plain(words.quotaTitle)) && !page.text().includes(plain(words.quotaNote)))
     }

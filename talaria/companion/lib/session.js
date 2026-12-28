@@ -1,5 +1,5 @@
 'use strict'
-// One Talaria session on Windows and Linux: the voice (GPT-Live or Gemini Live in the capsule), the brain (`hermes talaria brain
+// One Talaria session on Windows and Linux: the voice (GPT-Live or Gemini Live in the capsule, or lib/turns.js), the brain (`hermes talaria brain
 // --drive`, which also runs the actions through Hermes's computer_use), and what the capsule and the page show.
 // No Electron here: the main process injects the parts, the tests inject fakes.
 
@@ -28,6 +28,7 @@ const PAUSE_MS = 5000
 const FORGOTTEN_MAX_MS = 300000
 const AGENT_MS = 900000      // the longest the Hermes agent works in the background (AGENT_TIMEOUT_S in brain.py)
 const RETRY_MS = 8000        // a computer just woken finds its network again within a few seconds
+const SLOW_MS = 8000         // to write down what was said; a first time can download what does it (as in behind.js)
 const TICKET_MS = 10000      // the brain has not brought the voice's ticket by then: Hermes is asked for it
 const MAX_ITEMS = 400
 // The capsule folds into the sphere once its last words have had time to be read: 4 to 12 s, 14 characters a second,
@@ -43,7 +44,7 @@ class Session {
   constructor ({ brain, voice, ui, hermes, history, clock = Date.now, later = setTimeout, version = '', folds = process.platform !== 'linux' }) {
     this.brain = brain       // { send(message), start(), stop(), running() }
     this.voice = voice       // { use(engine), start(mic), gemini(ticket, mic), respond(id, name, text), answer(sdp), close(), instruct(parts),
-                             //   speak(text, delegation), note(text, delegation), mute(bool) }
+                             //   speak(text, delegation), note(text, delegation), mute(bool), cut(), listen() }: these two for lib/turns.js alone
     this.ui = ui             // { changed(), show(), hide(), overlay(name, args), escape(on), snap() -> Promise, locked() -> bool }
     this.hermes = hermes     // { choose(args) -> Promise<json>, journal(id), token(handle) -> Promise<json> }
     this.history = history   // { save(session) }
@@ -57,6 +58,8 @@ class Session {
     this.mode = 'idle'       // idle | connecting | listening | speaking | acting | muted | confirm | error
     this.status = ''
     this.mic = true
+    this.rests = false       // in turns: nobody spoke, the microphone is closed until a click or the next answer; `mic` is theirs
+    this.hears = false       // in turns: their sentence is being written down
     this.quiet = false       // opened for an errand from a Hermes conversation, or after a yes in the bubble: no voice
     this.given = false       // the second of these: somebody is there to read and to answer
     this.items = []
@@ -138,6 +141,8 @@ class Session {
     this.problem = ''
     this.reconnecting = false
     this.writing = false
+    this.rests = false
+    this.hears = false
     this.startedAt = this.clock()
     this.sessionId = this.startedAt
     this.ui.show()
@@ -173,15 +178,16 @@ class Session {
     this.rules = []
     this.voiceWatch = {}
     this.giveUpVoice(25000)
-    this.engine = this.about.engine === 'gemini' ? 'gemini' : 'gpt-live'
+    this.engine = ['gemini', 'turns'].includes(this.about.engine) ? this.about.engine : 'gpt-live'
     this.voice.use(this.engine)
-    if (this.engine === 'gpt-live') { this.voice.start(this.mic); return }
-    this.openGemini('')
+    if (this.engine === 'gpt-live') this.voice.start(this.mic)
+    else if (this.engine === 'turns') this.openTurns()
+    else this.openGemini('')
   }
 
   /** A key was put in Hermes since the brain said which voice: this session opens on the one of now. */
   moved (engine) {
-    if (!['gemini', 'gpt-live'].includes(engine) || engine === this.engine || !this.voiceTrying) return false
+    if (!['turns', 'gemini', 'gpt-live'].includes(engine) || engine === this.engine || !this.voiceTrying) return false
     Object.assign(this.about, { engine }, engine === 'gemini' && { gemini_key: true })
     this.voice.close()
     this.startVoice()
@@ -225,7 +231,7 @@ class Session {
   }
 
   /** What the session does when nothing runs. */
-  rest () { return this.quiet || (this.mic && !this.writing) ? 'listening' : 'muted' }
+  rest () { return this.quiet || (this.mic && !this.rests && !this.writing) ? 'listening' : 'muted' }
 
   /** The voice's single-use ticket: from the brain, that runs already. From Hermes, that takes a second to start, when that brain
    * does not know how or says nothing. */
@@ -249,6 +255,12 @@ class Session {
       if (!ticket || !ticket.ok || !ticket.token) { this.voiceFailed('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
       this.voice.gemini(ticket, this.mic)
     }, error => this.voiceFailed('Gemini Live : ' + String((error && error.message) || error)))
+  }
+
+  /** In turns, nothing is to be connected: Hermes only says whether another voice was set since the brain started. */
+  openTurns () {
+    const open = ticket => { if (this.voiceTrying && this.engine === 'turns' && !(ticket && this.moved(ticket.engine))) this.voice.start(this.mic) }
+    this.ticket('').then(open, () => open(null))
   }
 
   goLive () {
@@ -280,12 +292,12 @@ class Session {
 
   /** Something is under way. */
   held () {
-    return Boolean(this.active || this.countdown || this.typing || this.writing) || this.clock() < this.agentUntil
+    return Boolean(this.active || this.countdown || this.typing || this.writing) || this.clock() < Math.max(this.agentUntil, this.speakingUntil)
   }
 
-  /** Choices are on screen, or the last request ended on a question and nothing was said since: five minutes to answer
+  /** Choices are on screen, their words are being written down, or the last request ended on a question and nothing was said since: five minutes to answer
    * instead of two. Not one the voice asks by itself (« Autre chose ? », « tu peux répéter ? » after a noise). */
-  awaits () { return Boolean(this.choices.length) || (isQuestion(this.lastSaid.text) && this.lastSaid.at > Math.max(this.lastWords, this.startedAt)) }
+  awaits () { return Boolean(this.choices.length) || this.hears || (isQuestion(this.lastSaid.text) && this.lastSaid.at > Math.max(this.lastWords, this.startedAt)) }
 
   /** Talaria's last words are a question: the capsule shows it until the answer. */
   asking () {
@@ -394,8 +406,11 @@ class Session {
       this.changed()
       return
     }
-    this.mic = !this.mic
+    if (!this.rests) this.mic = !this.mic
+    this.rests = false
+    this.voice.cut()
     this.voice.mute(!this.mic)
+    if (this.mic) this.voice.listen()
     if (this.phase === 'live' && (this.mode === 'listening' || this.mode === 'muted')) this.mode = this.rest()
     this.changed()
   }
@@ -452,8 +467,32 @@ class Session {
     }
     if (this.phase !== 'connecting') return
     this.goLive()
-    if (this.hello) this.voice.speak([L('hello'), note].filter(Boolean).join(' '), null)
+    if (this.hello && this.engine !== 'turns') this.voice.speak([L('hello'), note].filter(Boolean).join(' '), null)
     else if (note) { this.add('talaria', note); this.changed() }
+  }
+
+  /** Is it theirs to speak, and about what? null: no. 0: yes, about anything. Else the question that waits for its answer. */
+  yours () {
+    if (this.phase !== 'live' || !this.mic || this.writing || this.quiet) return null
+    if (this.countdown) return this.countdown.ask ? this.countdown : null
+    return this.active ? null : 0
+  }
+
+  /** What the voice in turns is at: it listens, hears (their words are being written down), says, rests (nobody spoke) or waits. */
+  onTurn (state) {
+    const spoke = this.speakingUntil === Infinity
+    this.rests = state === 'rests'
+    this.hears = state === 'hears'
+    if (state === 'says') this.speakingUntil = Infinity
+    else if (spoke) this.speakingUntil = this.clock()
+    if (this.phase !== 'live') return
+    if (state === 'listens') this.doneAt = this.clock()
+    this.status = this.active || this.hears ? L('working') : state === 'listens' ? L('ready') : this.rest() === 'muted' ? L('muted') : ''
+    const turn = this.turnWatch = {}
+    if (this.hears) this.later(() => { if (this.turnWatch === turn) { this.status = L('behindSlow'); this.changed() } }, SLOW_MS)
+    if (this.mode !== 'confirm') this.mode = state === 'says' ? 'speaking' : this.hears || this.active ? 'acting' : this.rest()
+    if (spoke && state !== 'says') this.save()   // with the answer, now that it is said
+    this.changed()
   }
 
   /** A brief drop of the voice: « Reconnexion… » as long as it lasts, whatever ends meanwhile. */
@@ -775,6 +814,7 @@ class Session {
     const words = String(text || '').trim()
     if (words && this.phase === 'connecting') { this.waiting = words; this.changed(); return true }
     if (!words || this.phase !== 'live') return false
+    this.voice.cut()
     if (this.stopsOne(words)) {
       if (isStop(words)) this.cancelCurrent()
       this.stopAgent()
@@ -864,6 +904,7 @@ class Session {
   /** `said`: stopped aloud. The voice answers it, and the user may still be speaking: nothing is written. A no to a send
    * is always told that nothing left. */
   cancelCurrent ({ said = false } = {}) {
+    this.voice.cut()
     this.ui.overlay('clear_drawings', {})
     if (this.choices.length) { this.dropChoices(); this.changed() }
     if (!this.active) return
@@ -922,7 +963,7 @@ class Session {
       if (mute) this.voice.note('Done. Say nothing.', delegation || null)
       else this.voice.speak(reads, delegation || null)
     }
-    if (this.phase === 'live') { this.mode = this.rest(); this.status = '' }
+    if (this.phase === 'live') { this.mode = this.speakingUntil === Infinity ? 'speaking' : this.rest(); this.status = '' }
     if (this.quiet && this.phase === 'live') this.closeQuietSoon(text)
     this.save()
     this.changed()
@@ -1028,6 +1069,7 @@ class Session {
         }
         const tick = () => {
           if (this.countdown !== c) return
+          if (c.ask && this.speakingUntil === Infinity) { this.brain.send({ type: 'hold' }); this.later(tick, 1000); return }   // still being read
           if (c.said && !this.letsGo(c) && this.clock() - this.lastWords < HOLD_MS) { this.later(tick, 1000); return }
           c.left = Math.max(0, c.left - 1)
           if (c.left > 0) this.later(tick, 1000)
@@ -1110,7 +1152,7 @@ class Session {
     const parts = String(value || '').split(' ')
     let args = null
     let input
-    if (which === 'voice' && ['gpt-live', 'gemini'].includes(value)) args = ['--voice', value]
+    if (which === 'voice' && ['turns', 'gpt-live', 'gemini'].includes(value)) args = ['--voice', value]
     else if (which === 'brain' && parts.length === 2 && !parts[0].startsWith('-')) args = ['--provider=' + parts[0], '--model=' + parts[1]]
     else if (which === 'effort' && ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(value)) args = ['--effort', value]
     else if (which === 'journal' && ['on', 'one', 'off'].includes(value)) args = ['--journal', value]
@@ -1198,7 +1240,7 @@ class Session {
     const action = actions.findLast(item => item.started) || actions[0]
     const cut = this.active ? this.cut : ''
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.writing,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.rests && !this.writing,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
       form: this.form(), writing: this.writing, quiet: this.quiet, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
@@ -1218,7 +1260,7 @@ class Session {
 
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */
   form () {
-    if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic || this.writing) return 'open'
+    if (!this.folds || this.phase !== 'live' || this.active || this.countdown || this.choices.length || this.problem || !this.mic || this.rests || this.writing) return 'open'
     if (this.reconnecting) return 'open'
     if (!this.items.length) return 'sphere'
     if (this.asking()) return 'open'

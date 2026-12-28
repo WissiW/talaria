@@ -8,6 +8,7 @@ const path = require('path')
 
 const { Session } = require('./lib/session')
 const { Behind } = require('./lib/behind')
+const { Turns } = require('./lib/turns')
 const { Brain, History, run } = require('./lib/hermes')
 const { Link, readOrigin, supportDir } = require('./lib/link')
 const { onScreen } = require('./lib/places')
@@ -58,6 +59,7 @@ let overlay = null
 let top = null
 let session = null
 let behind = null
+let turns = null
 let link = null
 let escapeOn = false
 let asking = false
@@ -189,18 +191,20 @@ function start () {
   const origin = readOrigin()
   const history = new History(path.join(FOLDER, 'history'), origin)
   let brain = null
-  let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live) or gemini
+  let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live) or gemini; or turns, that has its own (lib/turns.js)
   const voice = {
-    use: name => { engine = name === 'gemini' ? 'gemini' : 'voice' },
-    start: mic => toCapsule('voice:start', { mic }),
+    use: name => { engine = ['gemini', 'turns'].includes(name) ? name : 'voice' },
+    start: mic => engine === 'turns' ? turns.start(mic) : toCapsule('voice:start', { mic }),
     gemini: (ticket, mic) => toCapsule('gemini:start', { ticket, mic }),
     respond: (id, name, text) => toCapsule('gemini:respond', { id, name, text }),
     answer: sdp => toCapsule('voice:answer', sdp),
     instruct: parts => toCapsule('voice:instruct', parts),
-    close: () => { toCapsule('voice:close'); toCapsule('gemini:close') },
-    speak: (text, delegation, exact) => toCapsule(`${engine}:speak`, { text, delegation, exact }),
-    note: (text, delegation) => toCapsule(`${engine}:note`, { text, delegation }),
-    mute: muted => toCapsule(`${engine}:mute`, muted)
+    close: () => { toCapsule('voice:close'); toCapsule('gemini:close'); turns.close() },
+    speak: (text, delegation, exact) => engine === 'turns' ? turns.speak(text) : toCapsule(`${engine}:speak`, { text, delegation, exact }),
+    note: (text, delegation) => { if (engine !== 'turns') toCapsule(`${engine}:note`, { text, delegation }) },
+    mute: muted => engine === 'turns' ? turns.mute(muted) : toCapsule(`${engine}:mute`, muted),
+    cut: () => turns.cut(),
+    listen: () => turns.listen()
   }
   /** The capsule, the overlay and the bubble on the screen as it is now. */
   const place = () => {
@@ -244,6 +248,7 @@ function start () {
   }
   const theBrain = { send: m => brain.send(m), start: () => { if (!quitting) brain.start() }, stop: () => { behind.close(); return brain.stop() }, running: () => brain.running() }
   session = new Session({ brain: theBrain, voice, ui, hermes: tools, history, version: VERSION })
+  turns = new Turns({ brain: theBrain, page: toCapsule, session })
   behind = new Behind({ brain: theBrain, ui: {
     changed: state => toTop('top:state', state),
     show: () => { topScreen = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); place(); top.showInactive() },
@@ -286,8 +291,8 @@ function start () {
       if (message.type === 'announce') log(`AGENT ${size(message.task)} → ${size(message.detail || message.text)}`)
       else if (message.detail) log(`ERREUR ${message.type} ${message.id || ''} : ${covered(message.detail).slice(0, 300)}`)
       if (message.type === 'done') log(`FIN ${message.id} : ${size(message.text)}`)
-      if (message.type === 'heard') log(`DERRIÈRE ${message.id} : ${size(message.text)}`)
-      if (!behind.onBrain(message)) session.onBrain(message)
+      if (message.type === 'heard') log(`${/^hear-/.test(message.id) ? 'ENTENDU' : 'DERRIÈRE'} ${message.id} : ${size(message.text)}`)
+      if (!turns.onBrain(message) && !behind.onBrain(message)) session.onBrain(message)
     },
     onExit: reason => { log(`CERVEAU arrêté : ${reason}`); behind.onBrainExit(reason); session.onBrainExit(reason) },
     log,
@@ -316,6 +321,10 @@ function start () {
   ipcMain.on('voice:error', (event, message) => { log(`VOIX erreur : ${message}`); session.onVoiceError(String(message)) })
   ipcMain.on('voice:closed', (event, message) => session.onVoiceClosed(String(message || '')))
   ipcMain.on('voice:reconnecting', (event, on) => session.onVoiceReconnecting(on === true))
+  ipcMain.on('turns:level', (event, level) => turns.onLevel(level))
+  ipcMain.on('turns:audio', (event, said) => turns.onAudio(said))
+  ipcMain.on('turns:error', (event, id) => turns.onMicError(id))
+  ipcMain.on('turns:played', (event, played) => turns.onPlayed(played))
   ipcMain.on('ui:ask', (event, { text, ask }) => { log(`DEMANDE écrite : ${size(text)}`); session.ask(text, { mine: true, ask }) })
   ipcMain.on('ui:mic', () => session.toggleMic())
   ipcMain.on('ui:stop', () => session.pressStop())  // the task first, then the session; closes an error
@@ -453,7 +462,7 @@ function start () {
   else if (!background) setTimeout(() => session.toggle(), 600)
 }
 
-/** `--selftest=<folder>`: an errand through the control link, then a request to the bubble, with a stand-in brain; pictures of the
+/** `--selftest=<folder>`: an errand through the control link, a sentence in turns, then a request to the bubble, with a stand-in brain; pictures of the
  * capsule and of the bubble, and a report, in that folder. Run with TALARIA_HOME set to a scratch folder. */
 async function selftest (folder) {
   const net = require('net')
@@ -533,6 +542,16 @@ async function selftest (folder) {
   await again()  // at once: the page is not back yet
   check('page back', await until(async () => await inside("document.readyState === 'complete' && !window.old") === true))
   check('page alive', await until(async () => /^Vu /.test(await inside('document.getElementById("line").textContent') || ''), 2000))
+  session.stop()
+
+  // In turns: a real recording, written down by the stand-in, and its answer played by the capsule's page.
+  session.about.engine = 'turns'
+  session.toggle()
+  check('turns: the microphone opens', await until(() => turns.doing === 'listening'), session.status)
+  await wait(1500)
+  if (turns.doing === 'listening') turns.write()   // as when they stop speaking
+  check('turns: the sentence is recorded', await until(() => session.items.some(item => item.kind === 'you' && item.text === 'Ouvre Notes')), turns.doing)
+  check('turns: the answer is said, and the microphone opens again', await until(() => turns.count >= 3 && turns.doing === 'listening'), `${turns.doing} ${turns.id}`)
   session.stop()
 
   // The bubble, over a window of theirs: two presses, a real recording between them, the answer in writing, the keyboard left where it is.

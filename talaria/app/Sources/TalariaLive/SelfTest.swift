@@ -606,7 +606,7 @@ enum SelfTest {
             brain(room, ["type": "sound", "id": id(room, number), "rate": 24_000, "pcm": Data(count: 480).base64EncodedString()])
             brain(room, ["type": "said", "id": id(room, number), "ok": true])
         }
-        let mute = L("Je n'ai pas pu parler : regarde les réglages de la voix dans Hermes. Mes réponses restent à l'écran.")
+        let mute = L("Je n'ai pas pu parler. Vérifie ta connexion et la voix dans Hermes, ou redémarre l'ordinateur. Mes réponses restent à l'écran.")
 
         let one = look { () -> Room in let one = Room(); one.turns.load(); one.turns.answer(""); one.pass(0.5); return one }
         let early = look { one.hears }
@@ -626,6 +626,11 @@ enum SelfTest {
         let loud = room()
         let speaks = look { () -> Bool in loud.pass(1, 0.01); loud.ears[0].words = "Cherche"; loud.pass(2, 0.1); return loud.hears }
         check("Une voix encore forte ne coupe pas la phrase ; le bruit égal d'une pièce, si", speaks && look { loud.pass(4, 0.1); return loud.ears[0].finished }, "")
+        for (name, level, goesOn) in [("Des gens qui parlent plus loin n'allongent pas la phrase", 0.04, false), ("… mais une fin dite plus bas, si", 0.08, true)] {
+            let far = room()
+            look { far.pass(0.3, 0.002); far.ears[0].words = "Ouvre Notes"; far.pass(1.5, 0.2); for _ in 0..<2 { far.pass(0.3, level); far.pass(0.5, 0.004) } }
+            check(name, look { far.ears[0].finished != goesOn }, "")
+        }
         let long = room()
         look { for second in 0..<58 { long.ears[0].words = "mot \(second)"; long.pass(1) } }
         let on = look { long.hears }
@@ -696,6 +701,12 @@ enum SelfTest {
         check("Pas de son possible : dit une seule fois, et la séance continue", first == ["écrit Un. ", "say Un.", "hush", "écrit \(mute) "] && patient && second == ["hush"]
               && look { broken.told() == ["écrit Trois. ", "say Trois.", "hush"] && broken.player.pieces == ["fichier de 3"] }, "\(first), \(patient), \(second)")
         check("… et le micro se rouvre", look { broken.pass(0.5); return broken.hears }, "")
+
+        let slow = room()
+        let waited = look { () -> Bool in slow.turns.speak("Un.", delegation: nil); slow.pass(85); return slow.state == .says }
+        sound(slow, 1)
+        look { slow.player.busy = false; slow.pass(0.5); slow.turns.speak("Deux.", delegation: nil); _ = slow.told(); slow.pass(20.1) }
+        check("Le premier son peut se faire attendre (Hermes installe sa voix), pas les suivants", waited && look { slow.told() == ["hush", "écrit \(mute) "] }, "\(waited)")
 
         let cuts = room()
         look { cuts.turns.speak("Une longue réponse.", delegation: nil); cuts.turns.speak("Et sa suite.", delegation: nil); _ = cuts.told() }
@@ -857,9 +868,10 @@ enum SelfTest {
         // Nobody speaks, then a click.
         _ = until(6) { look { room.hears } }
         look { room.ahead += 11 }
-        let rests = until(2) { look { !room.hears && !Activity.shared.micOn } }
+        let rests = until(2) { look { !room.hears && !Activity.shared.micOn } }, clicks = look { Activity.shared.choiceHint }
         look { session.toggleMic() }
-        let again = until(2) { look { room.hears && Activity.shared.micOn } }
+        let again = until(2) { look { room.hears && Activity.shared.micOn } }, says = look { Activity.shared.choiceHint }
+        check("Des choix, le micro fermé : cliquer ou le rouvrir ; ouvert, dire leur numéro", clicks == L("Clique, ou rouvre le micro pour répondre.") && says == L("Dis son numéro ou son nom, ou clique."), "\(clicks), \(says)")
         check("Personne n'a parlé : « micro coupé » ; un clic le rouvre, et le choix de la personne n'a pas bougé", rests && session.testMicOn() && again, "\(rests), \(again)")
 
         // Each way to stop its voice.
@@ -878,7 +890,10 @@ enum SelfTest {
         cut("touche tenue", { session.hush(true, shown: true) }, { session.hush(false, shown: true) })
         cut("demande écrite", { session.testType("ça va") })
         _ = until(4) { shown().contains("Réponse : ça va") }
-        cut("bouton stop, qui ferme la séance", { session.testPressStop() })
+        cut("bouton stop", { session.testPressStop() })
+        let goesOn = look { session.phase == .live }
+        look { session.testPressStop() }
+        check("… et la séance continue : un second appui la ferme", goesOn && look { session.phase == .idle }, "\(goesOn)")
         count = look { room.ears.count }
         usleep(1_500_000)
         check("Fermée : plus de micro", look { room.ears.count == count && !room.hears && session.phase == .idle }, "")
@@ -892,6 +907,15 @@ enum SelfTest {
             check("Pas d'écoute possible : le mode écrit, avec sa phrase", writes && deaf.session.phase == .live && shown().contains(L("En attendant, écris-moi ta demande.")) != invited, "\(writes), \(shown())")
             close(deaf)
         }
+
+        let foreign = "Mets une voix française."
+        let accent = opened(["/bin/sh", "-c", """
+            echo '{"type": "ready", "engine": "turns", "approvals": "off"}'
+            while read -r line; do case "$line" in *'"token"'*) echo '{"type": "token", "id": "token-1", "ticket": {"ok": true, "engine": "turns", "accent": "\(foreign)", "note": "\(foreign)"}}';; esac; done
+            """])
+        let written = until(5) { shown().contains(foreign) }
+        check("Une voix de Hermes dans une autre langue : écrit à l'ouverture, pas dit, et gardé pour la page", written && look { accent.said.isEmpty && Activity.shared.brain["accent"] as? String == foreign }, "\(written)")
+        close(accent)
 
         // The choice changed since the brain started.
         let moved = opened(["/bin/sh", "-c", """

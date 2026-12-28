@@ -120,6 +120,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("(an answer about the calendar)", "(respuesta sobre el calendario)", "(eine Antwort zum Kalender)"),
     "Dis son numéro ou son nom, ou clique.":
         ("Say its number or its name, or click.", "Di su número o su nombre, o haz clic.", "Sag die Nummer oder den Namen, oder klick."),
+    "Clique, ou rouvre le micro pour répondre.":
+        ("Click one, or turn the mic on to answer.", "Haz clic, o enciende el micrófono para responder.", "Klick darauf, oder schalte zum Antworten das Mikrofon ein."),
     "Je n'ai pas bien entendu, tu peux répéter ?":
         ("I didn't quite catch that, can you say it again?", "No te he oído bien, ¿puedes repetirlo?", "Ich habe dich nicht gut verstanden, kannst du das wiederholen?"),
     "D'accord, j'annule.":
@@ -152,9 +154,10 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("failed", "fallido", "fehlgeschlagen"),
     "La voix ne passe pas sur ce réseau.":
         ("The voice cannot get through on this network.", "La voz no pasa por esta red.", "Die Stimme kommt in diesem Netz nicht durch."),
-    "Je n'ai pas pu parler : regarde les réglages de la voix dans Hermes. Mes réponses restent à l'écran.":
-        ("I could not speak: check the voice settings in Hermes. My answers stay on the screen.", "No he podido hablar: revisa los ajustes de voz en Hermes. Mis respuestas siguen en la pantalla.",
-         "Ich konnte nicht sprechen: Sieh in Hermes bei den Spracheinstellungen nach. Meine Antworten stehen weiter auf dem Bildschirm."),
+    "Je n'ai pas pu parler. Vérifie ta connexion et la voix dans Hermes, ou redémarre l'ordinateur. Mes réponses restent à l'écran.":
+        ("I could not speak. Check your connection and the voice in Hermes, or restart the computer. My answers stay on the screen.",
+         "No he podido hablar. Revisa tu conexión y la voz en Hermes, o reinicia el ordenador. Mis respuestas siguen en la pantalla.",
+         "Ich konnte nicht sprechen. Prüfe deine Verbindung und die Stimme in Hermes, oder starte den Computer neu. Meine Antworten stehen weiter auf dem Bildschirm."),
     "En attendant, écris-moi ta demande.":
         ("Meanwhile, type your request.", "Mientras tanto, escríbeme lo que necesitas.", "Schreib mir so lange deine Anfrage."),
     "Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.":
@@ -220,6 +223,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("Turn the mic on", "Encender el micrófono", "Mikrofon einschalten"),
     "Arrêter Talaria (%@)":
         ("Stop Talaria (%@)", "Detener Talaria (%@)", "Talaria beenden (%@)"),
+    "Couper la voix (Échap)":
+        ("Stop the voice (Esc)", "Cortar la voz (Esc)", "Stimme stoppen (Esc)"),
     "Arrêter la tâche (Échap)":
         ("Stop the task (Esc)", "Detener la tarea (Esc)", "Aufgabe stoppen (Esc)"),
     "Fermer":

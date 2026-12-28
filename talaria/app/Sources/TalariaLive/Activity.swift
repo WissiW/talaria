@@ -75,6 +75,8 @@ final class Activity: ObservableObject {
     @Published var given = false
     /// The Hermes agent works in the background on what it was handed.
     @Published var agent = false
+    /// One turn after another: an answer is being said, that the stop button cuts first.
+    @Published var speaks = false
     /// Something asked with the key held down is under way (Work.swift): the app is not closed for an update.
     @Published var behind = false
     @Published private(set) var items: [Item] = []
@@ -129,6 +131,7 @@ final class Activity: ObservableObject {
     @Published private(set) var choices: [Choice] = []
     @Published private(set) var question = ""
     @Published private(set) var picked = 0
+    var choiceHint: String { micOn ? L("Dis son numéro ou son nom, ou clique.") : L("Clique, ou rouvre le micro pour répondre.") }
     /// The plugin's version when it is newer than this app, which then has to be built again.
     @Published var update = ""
     /// Whether Talaria opens with the Mac, as macOS has it; nil for a copy that cannot (LoginItem).

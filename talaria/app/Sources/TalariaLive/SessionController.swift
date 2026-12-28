@@ -364,8 +364,8 @@ final class SessionController {
             Trace.log("CONNEXION : à l'écoute \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms après l'appui")
             chime()
         }
-        if engine == "turns" { return }   // that sound is enough: they speak first
-        talk.lock(); let talking = Date().timeIntervalSince(micLoudAt) < 1; talk.unlock()
+        // In turns, that sound is enough: they speak first.
+        talk.lock(); let talking = engine == "turns" || Date().timeIntervalSince(micLoudAt) < 1; talk.unlock()
         if talking {
             if !note.isEmpty { pill.appendTalaria(note) }
             return
@@ -784,9 +784,11 @@ final class SessionController {
         pill.onChoose = { [weak self] number in self?.choose(number) }
     }
 
-    /// The capsule's stop button: a running task first, as Esc does, and the agent in the background; the session once
-    /// nothing runs, as ⌃Espace does.
+    /// The capsule's stop button: a running task first, as Esc does, and the agent in the background, or, in turns, the voice alone;
+    /// the session once nothing runs, as ⌃Espace does.
     func pressStop() {
+        let now = Activity.shared
+        if now.speaks, !now.busy, now.countdown == nil { return voice.cut() }
         if !stopWork() { stop(reason: L("Arrêté.")) }
     }
 
@@ -1306,6 +1308,7 @@ final class SessionController {
         turns.onTurn = { [weak self] now in
             guard let self else { return }
             self.rests = now == .rests
+            Activity.main { $0.speaks = now == .says }
             if now == .listens { Activity.main { $0.actedAt = Date() } }
             guard self.phase == .live, !self.stopRequested, !self.written, !self.quiet, !self.hushed else { return }
             self.pill.setMic(on: self.micOn && !self.rests)
@@ -1508,7 +1511,11 @@ final class SessionController {
     private func turnsOpened(_ message: [String: Any]) {
         DispatchQueue.main.async {
             guard !self.stopRequested, self.voiceTrying, self.engine == "turns", message["id"] as? String == "token-\(self.tokens)" else { return }
-            if let now = (message["ticket"] as? [String: Any])?["engine"] as? String, now != "turns" { self.beginAgain() } else { self.voice.answer("") }
+            let ticket = message["ticket"] as? [String: Any] ?? [:]
+            if let now = ticket["engine"] as? String, now != "turns" { return self.beginAgain() }
+            if let accent = ticket["accent"] { Activity.shared.brain["accent"] = accent }   // the voice of Hermes is in another language, or no longer
+            self.voiceNote = ticket["note"] as? String ?? ""
+            self.voice.answer("")
         }
     }
 
@@ -2933,7 +2940,7 @@ final class SessionController {
             brainInfo = message
             Settings.shared.applyGuard(message["guard"] as? [String: Any])   // an errand opens no voice, which would bring them
             Work.keep(message["names"])
-            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals", "heard", "heard_start", "voices", "rules", "protected"].contains($0.key) }
+            let about = message.filter { ["model", "provider", "engine", "gemini_key", "effort", "journal", "journal_one", "color", "approvals", "heard", "heard_start", "voices", "accent", "rules", "protected"].contains($0.key) }
             Activity.main { $0.brain = about }
             if offers("open") { DispatchQueue.global().async { _ = AppFinder.installed() } }   // the first look is the slow one
             let offer = pendingOffer

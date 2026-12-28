@@ -74,11 +74,12 @@ final class Turns: Voice {
     private var openedAt = Date.distantPast, heardAt = Date.distantPast, words = ""
     private var finishing = false
     private var allowing = false, retried = false  // macOS asks them whether Talaria may listen
-    private var mic = 0.0, levels: [(at: Date, level: Double)] = []
+    private var mic = 0.0, levels: [(at: Date, level: Double)] = [], theirs = 0.0
     // What is said.
     private var queue: [String] = [], count = 0, saying: String?
     private var soundAt = Date.distantPast, endsAt = Date.distantPast, said = false
     private var told = false                       // that nothing can be heard
+    private var patience = 90.0                    // for a sound; the first of a session is longer to come: Hermes may be downloading what speaks
 
     private func main(_ work: @escaping () -> Void) { if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) } }
 
@@ -93,7 +94,7 @@ final class Turns: Voice {
     /// The session may begin. The microphone opens once the sound of the opening is over.
     func answer(_ sdp: String) {
         main {
-            (self.isOpen, self.invites, self.told, self.retried) = (true, false, false, false)
+            (self.isOpen, self.invites, self.told, self.retried, self.patience) = (true, false, false, false, 90)
             (self.owed, self.soon, self.since, self.handedAt) = (true, self.clock().addingTimeInterval(0.6), nil, .distantPast)
             self.timer?.invalidate()
             if self.beats {
@@ -190,7 +191,7 @@ final class Turns: Voice {
         if ear != nil {
             follow(whose, level, now)
         } else if saying != nil {
-            if said { if !player.busy || now >= endsAt.addingTimeInterval(2) { over() } } else if now.timeIntervalSince(soundAt) >= 20 { failed() }
+            if said { if !player.busy || now >= endsAt.addingTimeInterval(2) { over() } } else if now.timeIntervalSince(soundAt) >= patience { failed() }
         } else if owed, !muted, let whose, let since {
             if soon.map({ now >= $0 }) ?? (now.timeIntervalSince(since) >= 1 && now.timeIntervalSince(handedAt) >= 1) { open(whose) }
         } else if let due = soon, now >= due {
@@ -202,7 +203,7 @@ final class Turns: Voice {
         let ear = makeEar()
         ear.onSound = { [weak self, weak ear] level in if let self, self.ear === ear { self.mic = max(self.mic, level) } }
         ear.onEnd = { [weak self, weak ear] heard in if let self, let ear, self.ear === ear { self.ended(heard) } }
-        (self.ear, asked, openedAt, soon, levels) = (ear, whose, clock(), nil, [])
+        (self.ear, asked, openedAt, soon, levels, theirs) = (ear, whose, clock(), nil, [], 0)
         turn(.listens)
         ear.open()
     }
@@ -225,11 +226,12 @@ final class Turns: Voice {
         }
     }
 
-    /// Far above the quietest of the last three seconds: the noise of the room is not a voice.
+    /// Far above the quietest of the last three seconds: the noise of the room is not a voice. Nor far below theirs: somebody else, further away.
     private func isLoud(_ level: Double, _ now: Date) -> Bool {
         guard level > 0 else { return false }
+        if let before = levels.last { theirs = max(theirs, min(level, before.level)) }   // twice in a row: not a knock
         levels = levels.filter { now.timeIntervalSince($0.at) < 3 } + [(now, level)]
-        return level > max(0.015, 3 * levels.reduce(1) { min($0, $1.level) })
+        return level > max(0.015, 3 * levels.reduce(1) { min($0, $1.level) }, theirs / 4)
     }
 
     private func ended(_ heard: Heard) {
@@ -313,7 +315,7 @@ final class Turns: Voice {
                 lasts = self.player.play(pcm, rate: rate)
             }
             guard let lasts else { return self.failed() }
-            self.soundAt = self.clock()
+            (self.soundAt, self.patience) = (self.clock(), 20)
             self.endsAt = max(self.endsAt, self.soundAt).addingTimeInterval(lasts)
         }
     }
@@ -321,9 +323,10 @@ final class Turns: Voice {
     /// The answer is on the screen all the same: said once, not at each answer.
     private func failed() {
         send(["type": "hush"])
+        patience = 20
         if !told {
             told = true
-            onVoiceText?(L("Je n'ai pas pu parler : regarde les réglages de la voix dans Hermes. Mes réponses restent à l'écran.") + " ")
+            onVoiceText?(L("Je n'ai pas pu parler. Vérifie ta connexion et la voix dans Hermes, ou redémarre l'ordinateur. Mes réponses restent à l'écran.") + " ")
         }
         over()
     }

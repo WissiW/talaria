@@ -815,7 +815,7 @@ struct PillView: View {
                                 .transition(.opacity)
                         }
                         if !choices.isEmpty {
-                            Text(activity.line == nil ? L("Dis son numéro ou son nom, ou clique.") : L("Clique, ou tiens %@ et dis son numéro.", HotKey.words ?? L("le raccourci")))
+                            Text(activity.line == nil ? activity.choiceHint : L("Clique, ou tiens %@ et dis son numéro.", HotKey.words ?? L("le raccourci")))
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.72))
                                 .padding(.leading, left ? 50 : 56)
@@ -945,7 +945,7 @@ struct PillView: View {
         } else if activity.phase != .idle {
             HStack(spacing: 2) {
                 if extras && !past { extraButtons }
-                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.agent ? L("Arrêter ton agent") : HotKey.words.map { L("Arrêter Talaria (%@)", $0) } ?? L("Arrêter Talaria"),
+                RoundButton(symbol: "stop.fill", help: activity.busy ? L("Arrêter la tâche (Échap)") : activity.speaks ? L("Couper la voix (Échap)") : activity.agent ? L("Arrêter ton agent") : HotKey.words.map { L("Arrêter Talaria (%@)", $0) } ?? L("Arrêter Talaria"),
                             on: true, action: stop)
                 if extras && past { extraButtons }
             }

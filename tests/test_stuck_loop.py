@@ -122,3 +122,48 @@ def test_brain_stops_after_two_unseen_open_app_attempts(monkeypatch):
     done = [m for m in sent if m["type"] == "done"]
     assert turns == 2
     assert done and done[-1]["text"] == spoken("stuck_on", what="notes")
+
+
+def _played(turns):
+    """Runs a request whose screens and results are given: how many replies the model gave, and the last words."""
+    replies, sent = [0], []
+
+    def complete(messages, tools):
+        t = replies[0]
+        replies[0] += 1
+        if t >= len(turns):
+            return NS(content="All done.", tool_calls=[])
+        name, args, _, _ = turns[t]
+        return NS(content="", tool_calls=[_call(t, name, args)])
+
+    def receive(_):
+        _, _, result, elements = turns[replies[0] - 1]
+        return {"results": [{"call_id": f"c{replies[0] - 1}", "result": result}], "elements": elements}
+
+    Brain(complete, stream=None).run({"id": "t1", "text": "go"}, sent.append, receive)
+    return replies[0], [m for m in sent if m["type"] in ("done", "error")][-1]["text"]
+
+
+def test_unconfirmed_clicks_go_on_while_the_screen_moves():
+    unsure = {"ok": True, "clicked": "Next", "unchanged": True}
+    slides = [("click", {"label": "Next"}, unsure, f"[1] button Next\n[2] text Slide {n}") for n in (2, 3, 4)]
+    assert _played(slides) == (4, "All done.")
+    still = [("click", {"label": "Dark mode"}, unsure, "[1] switch Dark mode")] * 3
+    assert _played(still)[0] == 2   # nothing moved between the two: stopped, as before
+
+
+def test_a_slow_app_and_a_page_opened_again_later_are_not_a_loop():
+    unseen, ok = {"ok": True, "seen": False}, {"ok": True}
+    slow = [("open_app", {"name": "Photos"}, unseen, "[1] desktop"), ("wait", {"seconds": 5}, ok, "[1] splash"),
+            ("open_app", {"name": "Photos"}, unseen, "[1] splash 2"), ("click", {"label": "New"}, ok, "[1] document")]
+    assert _played(slow) == (5, "All done.")
+    a, b = {"url": "https://a.example/x"}, {"url": "https://b.example/y"}
+    pages = [("open_url", a, unseen, "[1] page A"), ("click", {"label": "Copy"}, ok, "[1] page A"),
+             ("open_url", b, unseen, "[1] page B"), ("open_url", a, unseen, "[1] page A")]
+    assert _played(pages) == (5, "All done.")
+
+
+def test_real_failures_still_count_when_the_screen_moves():
+    failed = {"ok": False, "error": "not there"}
+    lost = [("click", {"label": "Send"}, failed, f"[1] clock {n}") for n in range(4)]
+    assert _played(lost)[0] == 2

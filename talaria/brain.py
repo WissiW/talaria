@@ -1698,6 +1698,8 @@ class Brain:
             first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
             self.looked = True
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
+        screen_before: str = ""
+        soft: set[str] = set()   # of those below, the unconfirmed ones: forgotten once the screen moves
         failed: dict[str, int] = {}   # each gesture that failed in this request, by what it aimed at
         done: list[dict[str, Any]] = []     # those that worked,
         flight: list[dict[str, Any]] = []   # and those sent whose result is not known yet
@@ -1942,7 +1944,15 @@ class Brain:
             self._settled(wire_calls, settled)
             believed = any(isinstance(r, dict) and (r.get("refused") or r.get("blocked") or r.get("cancelled")
                                                     and "took over" not in str(r.get("error"))) for r in results.values())
+            screen_now = str(answer.get("elements") or "")
+            if screen_now != screen_before:   # something moved: an unconfirmed step was not the same step again
+                for aim in soft:
+                    failed.pop(aim, None)
+                soft.clear()
+            screen_before, counted = screen_now, dict(failed)
             stuck = safety.cover(_stuck_on(failed, results, wire_calls), 60)
+            if not any(isinstance(r, dict) and r.get("ok") is False for r in results.values()):
+                soft |= {aim for aim in failed if failed[aim] != counted.get(aim)}
             if stuck:  # the same gesture failed again: another model trip would only repeat it; hand back at once
                 asked = spoken("stuck_on", what=stuck) if stuck != "?" else spoken("stuck")
                 stopped("bloqué", asked)

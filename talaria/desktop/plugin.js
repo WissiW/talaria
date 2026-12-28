@@ -1695,16 +1695,18 @@ function Home({ state, t, models, onShortcut }) {
   const go = (label, run, extra) => jsx('button', { type: 'button', className: 'tal-go', onClick: run, ...extra, children: label }, 'go')
   const microphone = () => void command('permissions', { which: 'microphone' })
   const talk = go(sending === 'start' ? t('starting') : t({ closed: 'closedButton', writes: 'wayWrite' }[now] || 'readyButton'), () => void start())
+  // Hermes opens the settings of the agent on screen: another computer's are not where this Talaria's approvals go.
+  const settings = label => route ? null : jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t(label) })
   const top = (title, text, ...rest) => jsxs('div', { className: 'tal-head', children: [
     jsx('h1', { children: title }),
     now === 'error' || now === 'quota' ? jsx('p', { className: 'tal-lead', role: 'alert', children: text }) : text && jsx('p', { className: 'tal-lead', children: jsx(Rich, { text, keys, t, onLink: onShortcut }) }),
     approvals(state) === 'off' ? jsxs('div', { className: 'tal-alarm', children: [
       jsx(Codicon, { name: 'warning' }), jsx('p', { children: t('offText') }),
-      jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t('offLink') })
+      settings('offLink')
     ] }, 'off') : null,
     state.hands?.missing.length && now !== 'install' ? jsxs('div', { className: 'tal-alarm', children: [
       jsx(Codicon, { name: 'warning' }), jsx('h3', { children: t('handsTitle') }), jsx('p', { children: t('handsText') }), code(state.hands.missing.join(', ')), jsx('p', { children: handsScope(state, t) }),
-      jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t('handsLink') })
+      settings('handsLink')
     ] }, 'hands') : null,
     ...rest,
     state.install_note === 'setup' ? soft(t('toolsOff'), 'tools') : null,

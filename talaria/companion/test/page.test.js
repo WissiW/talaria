@@ -853,6 +853,15 @@ test('Windows and Linux: the lines Hermes lacks for the mouse and the keyboard, 
   }
 })
 
+test('the agent on screen is another computer\'s: no button to its settings, which are not those of the Talaria shown', async () => {
+  const mine = { ...PC, hands: { missing: ['cua:drag:background'], of: 7 }, brain: { ...BRAIN, approvals: 'off' } }
+  for (const [linked, there] of [['conn-1', false], ['local', true]]) {
+    const page = await between({ linked, screen: linked === 'local' ? mine : LIVE, mine })
+    for (const said of ['handsText', 'offText']) assert.ok(page.text().includes(plain(page.words[said])), said)
+    for (const link of ['handsLink', 'offLink']) assert.equal(Boolean(page.button(page.words[link])), there, `${linked} ${link}`)
+  }
+})
+
 test('the agent does not answer: why, and a way to try again', async () => {
   const page = await open(CLOSED)
   page.state(null)

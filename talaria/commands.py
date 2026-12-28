@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import brain, link, live, live_rtc, mac_app, safety
-from .companion_setup import mac_app_runs, own_environment
+from .companion_setup import hermes_command, mac_app_runs, own_environment
 from .i18n import tr
 from .safety import Policy
 from .tracker import SessionState
@@ -467,7 +467,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     hermes = shutil.which("hermes") or sys.argv[0] or ""
     # macOS may tell one build of an app from the next and keep both among those it opens at login: once the new one is
     # there, the app it replaces is asked to leave that list; the new one takes its place when it opens.
-    leave = {"cmd": "autostart", "which": "update", "app": str(Path(dest).resolve() / "Talaria Live.app")}
+    leave = {"cmd": "autostart", "which": "update", "app": str(Path(dest).resolve() / "Talaria Live.app"), **link.named()}
     done = mac_app.install(Path(dest), hermes, support=link.support_dir("darwin"), env=own_environment(), leave=lambda: link.ask(leave),
                            on_get=lambda: out(tr("→ Téléchargement de Talaria Live…", "→ Downloading Talaria Live…", "→ Descargando Talaria Live…", "→ Talaria Live wird heruntergeladen…")))
     if done["ok"]:
@@ -489,8 +489,9 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
     if was_open:
         told = False
         def uses() -> str:
-            state = (link.ask({"cmd": "state"}) or {}).get("state") or {}
-            return "session" if state.get("phase", "idle") != "idle" else "behind" if state.get("behind") else ""
+            now = link.ask({"cmd": "state"}) or {}
+            state = now.get("state") or {}
+            return "session" if now.get("busy") or state.get("phase", "idle") != "idle" else "behind" if state.get("behind") else ""
         while (use := uses()):   # never in the middle of a session, nor of what is done with the key held down
             if not told:
                 out(tr("Talaria est en train de servir : elle redémarrera dès que tu l'auras fermée.",
@@ -509,6 +510,7 @@ def build_app(dest: str, *, open_after: bool, runner: Optional[Callable[[list[st
             if run(running) != 0:
                 break
             pause(0.5)
+    link.attach()
     if open_after or was_open:
         opened = False
         for _ in range(3):  # macOS refuses (-600) while the old one is still closing: again once it is gone
@@ -638,7 +640,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
         for command in REQUIRED:
             out("  hermes " + " ".join(command))
     else:
-        run = runner or (lambda argv: subprocess.run([hermes, *argv], check=False).returncode)
+        run = runner or (lambda argv: subprocess.run(hermes_command(argv, hermes), check=False, env=own_environment()).returncode)
         for command in REQUIRED:
             out("→ hermes " + " ".join(command))
             if run(command) != 0:

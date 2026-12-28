@@ -9,7 +9,7 @@ const path = require('path')
 const { Session } = require('./lib/session')
 const { Behind } = require('./lib/behind')
 const { Brain, History, run } = require('./lib/hermes')
-const { Link, supportDir } = require('./lib/link')
+const { Link, readOrigin, supportDir } = require('./lib/link')
 const { onScreen } = require('./lib/places')
 const { unseen } = require('./lib/unseen')
 const { useLanguage } = require('./lib/words')
@@ -186,7 +186,8 @@ function start () {
   makeWindows()
   const hermes = config().hermes || 'hermes'
   const brainCommand = SELFTEST ? [process.execPath, path.join(__dirname, 'test', 'fake_brain.js')] : hermes
-  const history = new History(path.join(FOLDER, 'history'))
+  const origin = readOrigin()
+  const history = new History(path.join(FOLDER, 'history'), origin)
   let brain = null
   let engine = 'voice'  // the capsule's channels of the voice in use: voice (GPT-Live) or gemini
   const voice = {
@@ -237,9 +238,9 @@ function start () {
     })
   }
   const tools = {
-    choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input }),
-    journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000 }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
-    token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000 })
+    choose: (args, input) => run(hermes, ['talaria', 'choose', ...args], { input, origin }),
+    journal: id => { run(hermes, ['talaria', 'journal', id], { timeout: 60000, origin }).then(out => log(`JOURNAL ${id} ${JSON.stringify(out)}`)) },
+    token: handle => run(hermes, ['talaria', 'token', '--hands', 'brain', ...(handle ? ['--resume', handle] : [])], { timeout: 30000, origin })
   }
   const theBrain = { send: m => brain.send(m), start: () => { if (!quitting) brain.start() }, stop: () => { behind.close(); return brain.stop() }, running: () => brain.running() }
   session = new Session({ brain: theBrain, voice, ui, hermes: tools, history, version: VERSION })
@@ -289,7 +290,8 @@ function start () {
       if (!behind.onBrain(message)) session.onBrain(message)
     },
     onExit: reason => { log(`CERVEAU arrêté : ${reason}`); behind.onBrainExit(reason); session.onBrainExit(reason) },
-    log
+    log,
+    origin
   })
   brain.start()  // ready ahead of time: the first request does not wait for Hermes to start
 
@@ -430,7 +432,7 @@ function start () {
       default: return { ok: false, error: 'unknown_command' }
     }
     return { ok: true, state: session.snapshot() }
-  }, { log })
+  }, { log, origin })
   session.hello = config().hello !== false
   // Under Wayland the desktop asks the person itself which keys it gives.
   session.shortcuts = WAYLAND ? [] : Object.keys(SHORTCUTS)

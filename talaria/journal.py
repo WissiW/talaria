@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional
 
 from .i18n import tr
-from .link import support_dir
+from .link import origin, profile, support_dir
 from .safety import cover   # a conversation of Hermes is read again by a model
 
 HISTORY = support_dir() / "history"   # the app's sessions (macOS, Windows, Linux)
@@ -215,6 +215,9 @@ def sync(which: str, *, one: bool = False, folder: Path = HISTORY,
         session = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"ok": False, "error": "not_found"}
+    mine = profile().get("key")
+    if mine and (session.get("profile") or origin().get("first") or mine) != mine:   # none: from before sessions said it
+        return {"ok": False, "error": "other_profile"}
     with _alone(folder) as mine:
         return _copy(session, which, one, folder / f"{which}.journal", writer_factory) if mine else {"ok": False, "error": "busy"}
 

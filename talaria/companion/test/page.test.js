@@ -218,6 +218,39 @@ test('from one agent to another: the page follows at once, and a button never go
   assert.equal(page.now().hello, false, 'its own live link again')
 })
 
+const OTHERS = { ...CLOSED, other_profile: 'work' }   // what plugin_api.py says to a profile the app does not belong to
+
+test('the app of another profile: one sentence and one button, and no other agent is asked', async () => {
+  for (const language of LANGUAGES) {
+    const page = await between({ linked: 'local', screen: OTHERS, mine: LIVE, language })
+    assert.deepEqual(page.asked, ['screen /state'])
+    assert.ok(page.text().includes('work') && !/\[|undefined/.test(page.text()), page.text())
+    assert.equal(page.find(node => node.type === 'button').length, 1)
+    assert.equal(page.find(node => has(node, 'tal-about')).length, 0)
+    await page.press(page.words.attachButton)
+    assert.equal(page.asked.at(-1), 'screen update')
+    page.state({ ...OTHERS, updating: true })
+    assert.ok(page.text().includes(plain(page.words.attachingText)) && !page.button(page.words.attachButton))
+    page.state({ ...OTHERS, update_error: 'No space left' })
+    assert.ok(page.text().includes('No space left') && page.button(page.words.attachButton))
+  }
+})
+
+test('another profile comes on screen: the page is that one\'s at once, its models too', async () => {
+  const routes = [{ mode: 'local', connectionId: 'local', profile: 'default' }, { mode: 'local', connectionId: 'local', profile: 'work' }]
+  let profile = 'default', moved, screen = RUNNING
+  const asked = []
+  const page = await open(null, { screen: () => screen, host: {
+    state: { connectionId: { get: () => 'local', listen () {} }, profile: { get: () => profile, listen: run => { moved = run } } },
+    profileRoutes: async () => routes, requestProfile: async (route, method) => { asked.push(`${route.profile} ${method}`); return { providers: [] } }
+  } })
+  profile = 'work'; screen = OTHERS; moved(); await settle()
+  assert.equal(page.now().other_profile, 'work')
+  screen = RUNNING; moved(); await settle()
+  await page.find(node => node.type === 'catalog')[0].props.request('model.options', {})
+  assert.deepEqual(asked, ['work model.options', 'work plugin.talaria.blind'])
+})
+
 test('Hermes still runs the Talaria from before an update: the row says what to do, and « try again » is not it', async () => {
   for (const linked of ['local', 'conn-1']) {
     const page = await between({ linked, screen: AIR, mine: AIR, refuses: 'plugin_rpc_failed detail=HTTPException: 400: unknown command' })

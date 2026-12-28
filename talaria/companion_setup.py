@@ -22,7 +22,7 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 ELECTRON = "44.12.1"
 SHA256 = {
@@ -112,9 +112,18 @@ def mac_app_runs() -> list[str]:
 
 def own_environment() -> dict[str, str]:
     """What the programs we start get of this environment. Hermes loads all its profile's keys into it, and notes there what it
-    granted for one conversation: neither goes on. A Hermes started from there reads its profile's keys itself."""
-    return {name: value for name, value in os.environ.items()
+    granted for one conversation: neither goes on. A Hermes started from there reads its profile's keys itself: those of the
+    profile that is served, which may not be the one this program was started with."""
+    kept = {name: value for name, value in os.environ.items()
             if (known := name.upper()) in _PASSED or known.startswith(_PASSED_KINDS) and not _SECRET.search(known)}
+    return {**kept, "HERMES_HOME": mine["home"]} if (mine := _link().profile()) else kept
+
+
+def hermes_command(args: Sequence[str], cli: str = "hermes") -> list[str]:
+    """Every `hermes` that Talaria starts, always with own_environment(). By its name: without one, Hermes follows the profile
+    last chosen with `hermes profile use`."""
+    name = _link().profile().get("name", "")
+    return [cli, *(["-p", name] if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name) else []), *args]
 
 
 def launch(platform: str = sys.platform, popen: Callable[..., Any] = subprocess.Popen) -> bool:
@@ -205,7 +214,7 @@ def _quit(ask: Callable[[dict[str, Any]], Any], sleep: Callable[[float], None]) 
     """(was running, is closed now). Left open, the app keeps the old version and its brain until the session ends."""
     if (now := ask({"cmd": "state"})) is None:
         return False, True
-    while now and (now.get("state") or {}).get("phase", "idle") != "idle":   # never in the middle of a session
+    while now and (now.get("busy") or (now.get("state") or {}).get("phase", "idle") != "idle"):   # never in the middle of a session
         sleep(1.0)
         now = ask({"cmd": "state"})
     ask({"cmd": "quit"})
@@ -283,6 +292,7 @@ def install(hermes: str = "", *, platform: str = sys.platform, machine: str = ""
     config.write_text(json.dumps(current, indent=1), encoding="utf-8")
     if platform != "darwin" and (first or autostart_state(platform) == "on"):  # an update never puts back what was removed
         autostart(platform, run=run)
+    _link().attach()
     if start or was_open:
         launch(platform, popen=popen)
     return {"ok": True, "electron": ELECTRON, "target": name, "home": str(base), "restarted": was_open,

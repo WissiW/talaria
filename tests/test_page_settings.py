@@ -494,7 +494,7 @@ def test_what_the_app_was_told_is_never_told_twice(monkeypatch, tmp_path, cmd):
 
         async def connect(timeout):
             return (*await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1]), {})
-        page.link = types.SimpleNamespace(connect=connect)
+        page.link = types.SimpleNamespace(connect=connect, other=lambda: "")
         page.ask = lambda request, timeout=4.0: ask(request, min(timeout, 0.2))
         try:
             return await page.command(types.SimpleNamespace(cmd=cmd, which="protect", text="Notes"))

@@ -27,6 +27,7 @@ enum SelfTest {
         Kept.startTrial()
         Settings.shared.load()
         History.enabled = false
+        Origin.now = Origin(nil)  // nor is this Mac's own profile read
         Journal.skip = true  // a self-test never writes into the user's Hermes conversations
         Pill.unseen = ProcessInfo.processInfo.environment["TALARIA_NO_GPU"] != nil
         // With a stand-in brain: this Mac's screen may go dark in the middle, and the trial goes on.
@@ -8729,6 +8730,7 @@ enum SelfTest {
         check("Effacer prend aussi la trace et ce que la page montre encore", some == ["1002.journal", "1002.json"] && nothing.isEmpty && items?.isEmpty == true && state()["you"] as? String == "", "\(some), \(nothing), \(items?.count ?? -1)")
 
         linkCases(folder)
+        profileCases(folder)
 
         let quits = ask("quit")["ok"] as? Bool
         Thread.sleep(forTimeInterval: 0.4)
@@ -8800,6 +8802,82 @@ enum SelfTest {
         check("… et la suivante reçoit l'état du moment", until { third.words == ["parties"] }, "\(third.words)")
         third.leave()
         DispatchQueue.main.sync { link.stop(); Activity.shared.ended(); Activity.shared.status = "" }
+    }
+
+    /// One app, one profile of Hermes: what it starts, what it keeps, and who may ask it. `folder`: the settings' own, for this trial.
+    @_optimize(none) private static func profileCases(_ folder: URL) {
+        line("")
+        line("Un profil de Hermes")
+        let work = folder.appendingPathComponent("work"), script = folder.appendingPathComponent("hermes"), manager = FileManager.default
+        try? manager.createDirectory(at: work, withIntermediateDirectories: true)
+        try? Data("#!/bin/sh\necho \"{\\\"said\\\": \\\"$*\\\", \\\"home\\\": \\\"$HERMES_HOME\\\"}\"\n".utf8).write(to: script)
+        try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let stood = (Settings.shared.data, History.enabled, Kept["brain"])
+        defer {
+            Settings.shared.testData(stood.0)
+            DispatchQueue.main.sync { (Origin.now, History.enabled, Kept["brain"]) = (Origin(nil), stood.1, stood.2) }
+        }
+        var data = stood.0
+        data.hermesPath = script.path
+        Settings.shared.testData(data)
+        /// The install noted this one; `first`: A, the first ever.
+        func noted(_ key: String, name: String = "work", home: String? = nil) {
+            try? JSONSerialization.data(withJSONObject: ["home": home ?? work.path, "key": key, "name": name, "first": "A"]).write(to: folder.appendingPathComponent("origin.json"))
+            DispatchQueue.main.sync { Origin.now = Origin(folder) }
+        }
+        func started() -> String { let it = HermesBridge.answer(["talaria", "token"], timeout: 10); return "\(it?["said"] ?? "rien") · \(it?["home"] ?? "")" }
+
+        check("Aucun profil noté : rien ne change", started().hasPrefix("talaria token"), started())
+        noted("A")
+        check("Chaque hermes est lancé pour son profil", started() == "-p work talaria token · \(work.path)", started())
+        let names = ["--yolo", "a b", "x\n", ""].filter { noted("A", name: $0); return started() != "talaria token · \(work.path)" }
+        check("… jamais avec un nom que Hermes ne donnerait pas", names.isEmpty, "\(names)")
+        noted("A", home: folder.appendingPathComponent("parti").path)
+        let gone = BrainProcess().start()?.localizedDescription ?? "rien"
+        check("Son profil a été supprimé : une phrase le dit", gone.contains("« work »") && gone.contains("n'existe plus"), gone)
+
+        let asks: [[String: Any]] = [["kind": "you", "text": "Ouvre Notes"]]
+        func save(_ id: Int) { DispatchQueue.main.sync { History.save(id: id, ended: Date(), voice: "", brain: "", items: asks) } }
+        func ids() -> [String] { DispatchQueue.main.sync { History.list().compactMap { $0["id"] as? String } } }
+        DispatchQueue.main.sync { History.enabled = true; History.erase("all"); Origin.now = Origin(nil) }
+        save(1)   // from before they said whose they are
+        noted("A"); save(2)
+        DispatchQueue.main.sync { Activity.shared.brain = ["protected": ["mabanque.example"]] }
+        let mine = ids()
+        noted("B"); save(3)
+        let theirs = ids(), read = DispatchQueue.main.sync { History.read("2") }, brain = Activity.kept()
+        DispatchQueue.main.sync { History.erase("2"); History.erase("all") }
+        let none = ids()
+        noted("A")
+        check("Chaque profil ne voit et n'efface que ses conversations", mine == ["2", "1"] && theirs == ["3"] && read == nil && none.isEmpty && ids() == ["2", "1"], "\(mine), \(theirs), \(none), \(ids())")
+        check("… ni ce que l'app avait retenu des réglages de l'autre", brain.isEmpty && (Activity.kept()["protected"] as? [String]) == ["mabanque.example"] && Activity.kept()["profile"] == nil, "\(brain.count)")
+
+        let heard = Locked<[String]>([])
+        let link = DispatchQueue.main.sync { ControlServer { name, _ in heard.withLock { $0.append(name) }; return ["ok": true] } }
+        var state: [String: Any] = ["phase": "live", "items": ["SECRET"]]
+        link.state = { state }
+        link.start()
+        func ask(_ request: [String: Any]) -> [String: Any]? {
+            let line = socket(AF_UNIX, SOCK_STREAM, 0)
+            defer { close(line) }
+            var address = sockaddr_un(), noDelay = timeval(tv_sec: 5, tv_usec: 0)
+            address.sun_family = sa_family_t(AF_UNIX)
+            setsockopt(line, SOL_SOCKET, SO_RCVTIMEO, &noDelay, socklen_t(MemoryLayout<timeval>.size))
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(folder.appendingPathComponent("link/control.sock").path.utf8).prefix($0.count - 1)) }
+            _ = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(line, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+            var sent = (try? JSONSerialization.data(withJSONObject: request)) ?? Data(), buffer = [UInt8](repeating: 0, count: 4_096)
+            sent.append(10)
+            _ = sent.withUnsafeBytes { write(line, $0.baseAddress, $0.count) }
+            let count = Darwin.read(line, &buffer, buffer.count)
+            return count > 0 ? (try? JSONSerialization.jsonObject(with: Data(buffer[0..<count]))) as? [String: Any] : nil
+        }
+        func refused(_ answer: [String: Any]?, busy: Bool) -> Bool { answer?.count == 3 && answer?["error"] as? String == "other_profile" && answer?["busy"] as? Bool == busy }
+        let others = [["cmd": "state", "profile": "B"], ["cmd": "history", "profile": "B"], ["cmd": "start"]].allSatisfy { refused(ask($0), busy: true) }
+        state["phase"] = "idle"
+        check("Un autre profil apprend seulement si l'app est occupée", others && refused(ask(["cmd": "state", "profile": "B"]), busy: false) && ask(["cmd": "watch", "profile": "B"]) == nil && heard.withLock { $0.isEmpty }, "\(heard.withLock { $0 })")
+        check("… il peut la fermer ; le sien a tout", ask(["cmd": "quit", "profile": "B"])?["ok"] as? Bool == true && ask(["cmd": "history", "profile": "A"])?["ok"] as? Bool == true
+              && ask(["cmd": "watch", "profile": "A"])?["items"] != nil && heard.withLock { $0 } == ["quit", "history"], "\(heard.withLock { $0 })")
+        DispatchQueue.main.sync { link.stop(); History.erase("all") }
     }
 
     /// Talaria opens with the Mac: silent at start-up, on by itself once, then as the person wants. The Mac's list is a stand-in.

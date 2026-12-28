@@ -3633,7 +3633,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
     import subprocess  # noqa: PLC0415
     from types import SimpleNamespace  # noqa: PLC0415
 
-    from .companion_setup import own_environment  # noqa: PLC0415
+    from .companion_setup import hermes_command, own_environment  # noqa: PLC0415
 
     lock = threading.Lock()
     busy: list[str] = []   # the task under way: one at a time, so a word misheard never starts it twice
@@ -3670,7 +3670,7 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
     def work(task: str) -> None:
         try:
             # Hermes's label for a run another program starts: the only thing of it that reaches the plugin's hooks (Talaria.handed).
-            done = run([hermes, "chat", "--source", "tool", "-q", task, "-Q"])
+            done = run(hermes_command(["chat", "--source", "tool", "-q", task, "-Q"], hermes))
             lines = [l for l in (done.stdout or "").strip().splitlines() if not l.startswith("session_id:")]
             answer = "\n".join(lines).strip()
             if done.returncode != 0 or not answer:

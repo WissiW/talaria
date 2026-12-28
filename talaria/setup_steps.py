@@ -7,11 +7,12 @@ Standalone, with no import from the package: the page's backend loads this file 
 """
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 TOOLSETS = ["tools", "enable", "computer_use", "browser"]
 # Windows and Linux: what Hermes's `command_allowlist` holds when it lets Talaria make each of its gestures (tools/computer_use/tool.py).
@@ -21,10 +22,17 @@ APPLE_TOOLS_WAIT = 45 * 60   # Apple's installer downloads its tools: several mi
 Runner = Callable[[Sequence[str], float], int]
 
 
+def _companion() -> Any:
+    spec = importlib.util.spec_from_file_location("talaria_companion_setup", Path(__file__).resolve().parent / "companion_setup.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
 def run(argv: Sequence[str], timeout: float) -> int:
     """Its exit code; 1 when it cannot run or takes too long. Its output is not needed."""
     try:
-        return subprocess.run(list(argv), check=False, capture_output=True, text=True, timeout=timeout).returncode
+        return subprocess.run(list(argv), check=False, capture_output=True, text=True, timeout=timeout, env=_companion().own_environment()).returncode
     except (OSError, subprocess.TimeoutExpired):
         return 1
 
@@ -42,11 +50,11 @@ def hermes() -> str:
 
 def enable_tools(cli: str, runner: Runner = run) -> bool:
     """`hermes talaria setup --apply`: Hermes's computer_use and browser tools on, nothing else."""
-    return bool(cli) and runner([cli, *TOOLSETS], 120) == 0
+    return bool(cli) and runner(_companion().hermes_command(TOOLSETS, cli), 120) == 0
 
 
 def driver_ready(cli: str, runner: Runner = run) -> bool:
-    return bool(cli) and runner([cli, "computer-use", "status"], 60) == 0
+    return bool(cli) and runner(_companion().hermes_command(["computer-use", "status"], cli), 60) == 0
 
 
 def install_driver(cli: str, runner: Runner = run) -> bool:
@@ -55,7 +63,7 @@ def install_driver(cli: str, runner: Runner = run) -> bool:
         return True
     if not cli:
         return False
-    runner([cli, "computer-use", "install"], 900)
+    runner(_companion().hermes_command(["computer-use", "install"], cli), 900)
     return driver_ready(cli, runner)
 
 

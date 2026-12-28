@@ -239,6 +239,10 @@ const LOCALES = {
     notKept: "That choice was not kept. Try again.",
     notMac: "Not on this system",
     notMacSub: "Talaria runs on macOS, Windows and Linux, but not on this system or processor.",
+    otherTitle: "Talaria belongs to your “[NAME]” profile.",
+    otherText: "To use it here, attach it to this profile: the other one will no longer have it.",
+    attachButton: "Attach to this profile",
+    attachingText: "Talaria opens again by itself, attached to this profile. If it is in use, it finishes first.",
     where: "This page is about Talaria on “[NAME]”, not on this computer.",
     whereOther: "This page is about Talaria on the computer Hermes is linked to, not on this one.",
     unreachable: "Hermes cannot reach Talaria",
@@ -485,6 +489,10 @@ const LOCALES = {
     notKept: "Ce choix n'a pas été gardé. Réessaie.",
     notMac: "Pas sur ce système",
     notMacSub: "Talaria marche sur macOS, Windows et Linux, mais pas sur ce système ou ce processeur.",
+    otherTitle: "Talaria est rattachée à ton profil « [NAME] ».",
+    otherText: "Pour t'en servir ici, rattache-la à ce profil : l'autre ne l'aura plus.",
+    attachButton: "Rattacher à ce profil",
+    attachingText: "Talaria se rouvre toute seule, rattachée à ce profil. Si elle est en train de servir, elle finit d'abord.",
     where: "Cette page est celle de Talaria sur « [NAME] », pas sur cet ordinateur.",
     whereOther: "Cette page est celle de Talaria sur l'ordinateur auquel Hermes est relié, pas sur celui-ci.",
     unreachable: "Hermes ne joint pas Talaria",
@@ -731,6 +739,10 @@ const LOCALES = {
     notKept: "Ese cambio no se ha guardado. Inténtalo de nuevo.",
     notMac: "No en este sistema",
     notMacSub: "Talaria funciona en macOS, Windows y Linux, pero no en este sistema o procesador.",
+    otherTitle: "Talaria está vinculada a tu perfil «[NAME]».",
+    otherText: "Para usarla aquí, vincúlala a este perfil: el otro dejará de tenerla.",
+    attachButton: "Vincular a este perfil",
+    attachingText: "Talaria se vuelve a abrir sola, vinculada a este perfil. Si se está usando, termina primero.",
     where: "Esta página es la de Talaria en «[NAME]», no en este ordenador.",
     whereOther: "Esta página es la de Talaria en el ordenador al que está conectado Hermes, no en este.",
     unreachable: "Hermes no puede contactar con Talaria",
@@ -977,6 +989,10 @@ const LOCALES = {
     notKept: "Die Auswahl wurde nicht gespeichert. Versuche es noch einmal.",
     notMac: "Nicht auf diesem System",
     notMacSub: "Talaria läuft auf macOS, Windows und Linux, aber nicht auf diesem System oder Prozessor.",
+    otherTitle: "Talaria gehört zu deinem Profil „[NAME]“.",
+    otherText: "Um sie hier zu benutzen, verbinde sie mit diesem Profil: Das andere hat sie dann nicht mehr.",
+    attachButton: "Mit diesem Profil verbinden",
+    attachingText: "Talaria öffnet sich von selbst wieder, mit diesem Profil verbunden. Wird sie gerade benutzt, macht sie das erst fertig.",
     where: "Diese Seite gehört zu Talaria auf „[NAME]“, nicht auf diesem Computer.",
     whereOther: "Diese Seite gehört zu Talaria auf dem Computer, mit dem Hermes verbunden ist, nicht auf diesem.",
     unreachable: "Hermes erreicht Talaria nicht",
@@ -1131,26 +1147,21 @@ let rest = null
 const isLive = state => Boolean(state) && state.phase !== 'idle'
 
 /**
- * Hermes sends a plugin's calls to the agent on screen. When that agent lives on another machine, the page asks the
- * agent of this computer, by Hermes's routed plugin calls: Talaria may be on both, and the one here is the one meant.
+ * Hermes sends a plugin's calls to the agent on screen, and the page asks no other one. Only when that agent lives on another
+ * machine does it ask those of this computer, by Hermes's routed plugin calls: Talaria may be on both, and the one here is the one meant.
  */
-let route = null
-const mine = route => route.mode === 'local'
+let route = null // of this computer's agent, while the page shows its Talaria beside another machine's agent
+const at = name => host.state?.[name]?.get?.()
 /** The agent on screen is another machine's. Hermes says nothing of it: this one's. */
-const elsewhere = () => ![undefined, null, '', 'local'].includes(host.state?.connectionId?.get?.())
+const elsewhere = () => ![undefined, null, '', 'local'].includes(at('connectionId'))
 const $away = atom(false) // what the page shows is another machine's Talaria: none was found here
-const here = state => Boolean(state && (state.running || state.installed))
+/** The page still shows the machine that was on screen before. */
+const behind = () => elsewhere() !== Boolean(route || $away.get())
 const RPC = { '/state': 'plugin.talaria.state', '/command': 'plugin.talaria.command' }
 
-async function routes() {
-  const all = (await host.profileRoutes?.()) || []
-  const rank = r => (r.mode === 'local' ? 0 : r.primary ? 1 : 2) + (r.targetProfile === 'default' ? 0 : 0.5)
-  return [...all].sort((a, b) => rank(a) - rank(b)).slice(0, 6)
-}
-
-async function viaThisComputer(path, body = {}, timeout = 6000, among = () => true) {
+async function viaThisComputer(path, body = {}, timeout = 6000) {
   if (!host.requestProfile) return null
-  if (route && among(route)) {
+  if (route) {
     try {
       return await host.requestProfile(route, RPC[path], body, timeout)
     } catch (error) {
@@ -1158,64 +1169,48 @@ async function viaThisComputer(path, body = {}, timeout = 6000, among = () => tr
       route = null
     }
   }
-  let found = false
-  for (const candidate of (await routes()).filter(among)) {
-    try {
-      const state = await host.requestProfile(candidate, RPC['/state'], {}, 6000)
-      if (!here(state)) continue
-      found = true
-      route = candidate
-      return path === '/state' ? state : await host.requestProfile(route, RPC[path], body, timeout)
-    } catch (error) {
-      if (found) throw error
-    }
+  for (const candidate of ((await host.profileRoutes?.()) || []).filter(r => r.mode === 'local').slice(0, 6)) {
+    const state = await host.requestProfile(candidate, RPC['/state'], {}, 6000).catch(() => null)
+    if (!state || state.other_profile || !(state.running || state.installed)) continue // the app answers the one it belongs to
+    route = candidate
+    return path === '/state' ? state : host.requestProfile(route, RPC[path], body, timeout)
   }
   return null
 }
 
-let direct = true // what the page shows is what the agent on screen says
 let following = false
 let reading = null
 
 const refresh = () => (reading ||= read().finally(() => { reading = null }))
 
 async function read() {
-  let far
+  const agent = () => `${at('connectionId')} ${at('profile')}`
+  let asked
   do {
-    far = elsewhere()
+    asked = agent()
+    const far = elsewhere()
+    if (!far) route = null
     try {
-      let state = far ? await viaThisComputer('/state', {}, 6000, mine).catch(() => null) : null
-      let failure = null
-      let onScreen = false
-      if (!state) {
-        if (route && !mine(route)) route = null
-        try {
-          state = await rest('/state')
-        } catch (error) {
-          failure = error
-        }
-        onScreen = here(state)
-        if (!onScreen) state = (await viaThisComputer('/state').catch(() => null)) || state
-      }
-      if (far !== elsewhere()) continue // another agent came on screen meanwhile
-      if (!state) throw failure || new Error('no answer')
-      direct = onScreen
-      $away.set(direct || !route ? far : !mine(route))
+      const own = far ? await viaThisComputer('/state').catch(() => null) : null
+      const state = own || await rest('/state')
+      if (asked !== agent()) continue // another agent came on screen meanwhile
+      if (!state) throw new Error('no answer')
+      $away.set(far && !own)
       $state.set(state)
       $down.set('')
     } catch (error) {
       $down.set(String(error?.message || error).slice(0, 300))
     }
-  } while (far !== elsewhere())
+  } while (asked !== agent())
 }
 
 /** Each second while Talaria works, when the agent on screen is elsewhere. */
 async function follow() {
-  if (direct || !route || reading || following || !isLive($state.get())) return
+  if (!route || reading || following || !isLive($state.get())) return
   following = true
   try {
     const state = await host.requestProfile(route, RPC['/state'], {}, 6000)
-    if (!direct && here(state)) $state.set(state)
+    if (route) $state.set(state)
   } catch {
     route = null // the next refresh looks for it again
   } finally {
@@ -1224,12 +1219,8 @@ async function follow() {
 }
 
 async function send(body) {
-  if (direct && elsewhere() !== $away.get()) await refresh() // a button never goes to the machine that was on screen before
-  if (!direct) {
-    const answer = await viaThisComputer('/command', body, 20000)
-    if (answer) return answer
-  }
-  return rest('/command', { method: 'POST', body, timeoutMs: 20000 })
+  if (behind()) await refresh() // a button never goes to the machine that was on screen before
+  return (route && await viaThisComputer('/command', body, 20000)) || rest('/command', { method: 'POST', body, timeoutMs: 20000 })
 }
 
 async function command(cmd, extra = {}) {
@@ -1239,7 +1230,7 @@ async function command(cmd, extra = {}) {
     const answer = await send({ cmd, ...extra })
     if (answer?.state) $state.set(answer.state)
     $down.set('')
-    if (answer?.error === 'not_installed') host.navigate(PATH)
+    if (['not_installed', 'other_profile'].includes(answer?.error)) host.navigate(PATH)
     return answer
   } catch (error) {
     $down.set(String(error?.message || error).slice(0, 300))
@@ -1256,30 +1247,22 @@ async function quiet(cmd, extra = {}) {
   return answer
 }
 
-/** The agent of this computer, for what Hermes itself knows there (its models). */
-async function thisComputer() {
-  if (route) return route
-  for (const candidate of await routes()) {
-    try {
-      if (here(await host.requestProfile(candidate, RPC['/state'], {}, 6000))) return (route = candidate)
-    } catch {
-      /* not there: the next one */
-    }
-  }
-  throw new Error(language() === 'fr' ? 'Hermes ne répond pas sur cet ordinateur.' : 'Hermes does not answer on this computer.')
+/** What Hermes itself knows for the agent this page is about (its models). */
+async function ofAgent(method, params, timeout) {
+  const its = route || ((await host.profileRoutes?.()) || []).find(r => r.profile === at('profile') && r.connectionId === (at('connectionId') || 'local'))
+  return its ? host.requestProfile(its, method, params, timeout) : host.request(method, params, timeout)
 }
 
 /**
- * Hermes's own list of models, for this computer. Only the models that cannot look at a screen are left out, and
+ * Hermes's own list of models, for this agent. Only the models that cannot look at a screen are left out, and
  * the thinking and speed options: Talaria has one effort for every model, on its own line, and no speed.
  */
 async function models(method, params = {}) {
   const { profile: _profile, session_id: _session, ...rest } = params
-  const target = await thisComputer()
-  const answer = await host.requestProfile(target, method, rest, 30000)
+  const answer = await ofAgent(method, rest, 30000)
   if (method !== 'model.options' || !answer?.providers) return answer
   const listed = Object.fromEntries(answer.providers.map(p => [p.slug, p.models || []]))
-  const blind = (await host.requestProfile(target, 'plugin.talaria.blind', { models: listed }, 15000).catch(() => null))?.models || {}
+  const blind = (await ofAgent('plugin.talaria.blind', { models: listed }, 15000).catch(() => null))?.models || {}
   return {
     ...answer,
     providers: answer.providers.map(p => {
@@ -2145,6 +2128,12 @@ function Page() {
   if (!state) return frame('off', 'idle', null)
   if (!state.running && state.supported === false) return plain(t('notMac'), t('notMacSub'))
 
+  if (state.other_profile) {
+    const [text, more] = state.updating ? [t('attachingText')] : state.update_error ? failure(state.update_error, 'updateFailed', t) : [t('otherText')]
+    return plain(t('otherTitle').replace('[NAME]', () => state.other_profile), text, jsxs(Fragment, { children: [more,
+      state.updating ? null : jsx('button', { type: 'button', className: 'tal-go', onClick: () => void quiet('update'), children: t('attachButton') })] }))
+  }
+
   const now = situation(state)
   const { mode, countdown } = state
   const live = now === 'live'
@@ -2225,15 +2214,14 @@ export default {
 
     ctx.socket('/events', frame => {
       const next = typeof frame === 'string' ? JSON.parse(frame) : frame
-      if (direct && elsewhere() !== $away.get()) return void refresh()
-      // No route: the agent on screen is the one shown, unless this computer's just stopped answering.
-      if (next && typeof next === 'object' && 'phase' in next && (direct || (!route && (here(next) || !here($state.get()))))) {
+      if (behind()) return void refresh()
+      if (next && typeof next === 'object' && 'phase' in next && !route) {
         $state.set(next)
         $down.set('')
       }
     })
     void refresh()
-    host.state?.connectionId?.listen?.(() => void refresh())
+    for (const name of ['connectionId', 'profile']) host.state?.[name]?.listen?.(() => void refresh())
     ctx.setInterval(() => void refresh(), 15000) // when the live link is down
     ctx.setInterval(() => void follow(), 1000) // no live link from another machine's agent
   }

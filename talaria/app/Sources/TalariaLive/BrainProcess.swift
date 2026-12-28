@@ -34,16 +34,13 @@ final class BrainProcess {
     func start() -> Error? {
         asked = Date()
         journals = false
-        let process = Process()
+        let process: Process
         if let command = testCommand, let first = command.first {
+            process = Process()
             process.executableURL = URL(fileURLWithPath: first)
             process.arguments = Array(command.dropFirst())
         } else {
-            guard let hermes = HermesBridge.hermesPath() else {
-                return TalariaError(L("Hermes introuvable. Indique son chemin dans les réglages de Talaria (hermesPath)."))
-            }
-            process.executableURL = URL(fileURLWithPath: hermes)
-            process.arguments = ["talaria", "brain"]
+            do { process = try HermesBridge.hermes(["talaria", "brain"]) } catch { return error }
         }
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin

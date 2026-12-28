@@ -82,7 +82,7 @@ async function launch (t, { alone = true, platform = process.platform, config = 
     './lib/hermes': {
       Brain: class { constructor (command, told) { brain.tell = told.onMessage } start () {} stop () { return new Promise(resolve => { brain.gone = resolve }) } running () { return true } send (m) { brain.sent.push(m) } },
       History: class extends History { constructor () { super(path.join(folder, 'history')) } }, run: async () => null },
-    './lib/link': { supportDir: () => folder,
+    './lib/link': { supportDir: () => folder, readOrigin: () => ({}),
       Link: class { constructor (handle) { link.ask = handle } start () { link.started++ } stop () { link.stopped++ } publish () {} } }
   }
   const load = Module._load

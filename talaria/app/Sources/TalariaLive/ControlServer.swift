@@ -83,7 +83,13 @@ final class ControlServer {
                 buffer.removeSubrange(buffer.startIndex...end)
                 guard let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
                       let command = request["cmd"] as? String else { source.cancel(); return }
-                if command == "watch" {
+                let mine = Origin.now.key
+                if !mine.isEmpty, request["profile"] as? String != mine, command != "quit" {
+                    // Another profile of Hermes: it may only know whether the app is in use, and close it, to attach it to itself.
+                    let now = command == "watch" ? [:] : self.state()
+                    let busy = now["phase"] as? String != "idle" || now["behind"] != nil
+                    if now.isEmpty || !self.send(Self.encode(["ok": false, "error": "other_profile", "busy": busy]), to: client) { source.cancel(); return }
+                } else if command == "watch" {
                     self.watchers[client] = (source, Data())
                     self.tell()
                     if source.isCancelled { return }

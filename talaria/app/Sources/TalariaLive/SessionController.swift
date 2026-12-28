@@ -1211,7 +1211,7 @@ final class SessionController {
     /// a person typed on its input: its arguments can be read by every program of the Mac.
     /// `done` runs on the main thread.
     var hermesKeeps: ([String], String?) -> [String: Any]? = { arguments, input in  // the self-test's own is never Hermes
-        HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "choose"] + arguments, timeout: 40, input: input)) }
+        HermesBridge.answer(["talaria", "choose"] + arguments, timeout: 40, input: input)
     }
     private static let typed = ["--stdin"]
     private var chooseRef = 0

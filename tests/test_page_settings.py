@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from talaria import brain, commands, driver, live, live_rtc, safety
+from talaria import brain, commands, driver, live, live_rtc, safety, setup_steps
 from tests.hermes_voice import Hermes
 from tests.test_autostart import Mac
 from tests.test_companion_update import App, electron, install  # noqa: F401 - a fixture
@@ -420,7 +420,7 @@ def page(monkeypatch):
         page.opened += 1
         return False
     page.ask, page.launch, page.installed = ask, launch, lambda: Path("/x")
-    page.steps = types.SimpleNamespace(hermes=lambda: "/bin/hermes")
+    page.steps = types.SimpleNamespace(hermes=lambda: "/bin/hermes", hands_missing=lambda: None)
     return page
 
 
@@ -457,6 +457,21 @@ def test_closed_the_page_still_names_the_keys_that_were_chosen(page, monkeypatch
     assert page.closed_state().get("shortcuts") == ([] if system == "linux" else None)
     page.installed = lambda: None
     assert "keys" not in page.closed_state()
+
+
+@pytest.mark.parametrize("system", ["win32", "linux", "darwin"])
+def test_the_page_says_which_lines_hermes_still_lacks_for_the_mouse_and_the_keyboard(page, monkeypatch, system):
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: {"approvals": {"mode": mode}, "command_allowlist": ["podman *", *setup_steps.HANDS[:5]]}
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    monkeypatch.setattr(page.sys, "platform", system)
+    monkeypatch.setattr(page.companion, "autostart_state", lambda: "")
+    page.steps = setup_steps
+    for mode in ("manual", "off"):
+        asks = mode != "off" and system != "darwin"
+        for state in (page.with_note({"running": True}), page.closed_state()):
+            assert state.get("hands") == ({"missing": ["cua:scroll:background", "cua:drag:background"], "of": 7} if asks else None)
 
 
 @pytest.mark.parametrize("kept, mode", [("off", "off"), ("manual", "manual"), ("smart", "smart"), (None, "manual"), (False, "manual"), ("x", "manual")])

@@ -64,7 +64,7 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"], **({"install_why": INSTALL["why"]} if INSTALL["why"] else {}),
-            "mode": "idle", "phase": "idle", "items": [], **named_computer(), **opens_with(), **keys(), **updates(), **approvals()}
+            "mode": "idle", "phase": "idle", "items": [], **named_computer(), **opens_with(), **keys(), **updates(), **approvals(), **hands()}
 
 
 NAME: dict[str, str] = {}
@@ -160,9 +160,16 @@ def approvals() -> dict[str, str]:
     return {"approvals": mode if mode in ("manual", "smart", "off") else "manual"}
 
 
+def hands() -> dict[str, Any]:
+    """Windows and Linux: the lines Hermes's settings still lack to let Talaria use the mouse and the keyboard, `of` how many. Only read.
+    No key: Hermes asks nothing, or nobody knows."""
+    missing = steps.hands_missing() if sys.platform != "darwin" else None
+    return {} if missing is None else {"hands": {"missing": missing, "of": len(steps.HANDS)}}
+
+
 def with_note(state: dict[str, Any]) -> dict[str, Any]:
     """The running app knows nothing of its install: what is left to do by hand goes with its state."""
-    return {**state, **named_computer(), **opens_with(), **updates(state), **approvals(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
+    return {**state, **named_computer(), **opens_with(), **updates(state), **approvals(), **hands(), **({"install_note": INSTALL["note"]} if INSTALL["note"] else {})}
 
 
 async def install() -> dict[str, Any]:

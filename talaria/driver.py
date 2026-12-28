@@ -838,24 +838,6 @@ def front_window_app(call: Callable[[dict[str, Any]], Any]) -> str:
     return next((app for app, title in visible_windows(call) if app and not is_overlay(app, title)), "")
 
 
-def answer_desktop_approvals(answer: Optional[Callable[..., str]] = None) -> bool:
-    """Hermes's desktop prompts go to `answer` (Driver.hermes_asks: the capsule), or, without it, to the terminal.
-
-    Started from Hermes, this process inherits its interactive mode, so Hermes asks for each click or keystroke on
-    stdin, which is Talaria's own channel to the app: nobody would see the question and the action would wait forever.
-    Hermes's hard blocks and deny rules still apply before any prompt."""
-    os.environ["HERMES_INTERACTIVE"] = "1"
-    for name in ("HERMES_EXEC_ASK", "HERMES_GATEWAY_SESSION"):
-        os.environ.pop(name, None)
-    try:
-        from tools.computer_use.tool import set_approval_callback  # noqa: PLC0415 - Hermes core, present at run time
-    except ImportError:
-        return False
-    if answer is not None:
-        set_approval_callback(answer)
-    return True
-
-
 def load_computer_use() -> bool:
     """Outside a conversation Hermes has not loaded its tools: asking for the definition loads computer_use."""
     try:
@@ -927,7 +909,7 @@ class Stopped(Exception):
 
 
 class Ended(Exception):
-    """A step that waited for a yes ends without it: the sentence of brain.SPOKEN that tells the user why."""
+    """A step ends without the yes it waited for, or without Hermes's: the sentence of brain.SPOKEN that tells the user why."""
 
 
 def _cut(text: str, most: int) -> str:
@@ -1176,11 +1158,7 @@ class Driver:
         self._access = False         # what this step was asked about gives an access
         self._to = ""                # who gets what this step sends, in the model's words
         self._going = False          # what this step was asked about is sent or published
-        self._cancelled: Callable[[], bool] = lambda: False
-        self._allowed: Optional[bool] = None   # the user's yes to Hermes's question for this session; None: Hermes asks elsewhere
-        self._unasked: set[str] = set()   # kinds of action Hermes lets go without a question
-        self._answer = ""            # how the question asked inside a call ended
-        self._grants = ""            # the session under which Hermes keeps what it was granted
+        self.allowed = True          # Hermes's settings let every gesture through (setup_steps.hands_missing); in a terminal, it asks there
         self._clip = threading.Lock()
         self._clip_hold = CLIP_HOLD_WINDOWS if platform == "win32" else CLIP_HOLD
         self._copied: Optional[str] = None   # what the user had copied, until it is given back
@@ -1219,63 +1197,18 @@ class Driver:
         self._warming = False
         self.waited = False   # the brain waited for the network since it was shown the screen: up to a minute and a half
 
-    def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
-        """One call of computer_use. The first time in a session, Hermes asks the user in the middle of it: after their
-        yes the call leaves a second time, for the same control (`again` runs just before)."""
-        action = str(args.get("action") or "")
-        asks = self._allowed is False and action in INPUT_ACTIONS and action not in self._unasked
-        if asks and not self._renumber(args):
-            return {"ok": False, "error": "This control is not on the screen any more."}
-        before, under = self.screen, self._under(args)
-        self._answer = ""
+    def call(self, args: dict[str, Any]) -> Any:
+        """One call of computer_use. Hermes alone decides whether a gesture goes: turned down, it is never sent again, and the request ends."""
         out = self.raw_call(args)
-        if action in INPUT_ACTIONS:
+        if args.get("action") in INPUT_ACTIONS:
             self._acted.append(self.clock())
-        if not self._answer:
-            if asks:
-                self._unasked.add(action)
-            return out
-        if self._answer != "yes":
-            raise Stopped() if self._answer == "stop" else Ended(self._answer)
-        if action in INPUT_ACTIONS:
-            self._find_again(before, under, args, self._cancelled)
-        if again is not None:
-            again()
-        out = self.raw_call(args)
-        if action in INPUT_ACTIONS:
-            self._acted.append(self.clock())
+            if _turned_down(out):
+                raise Ended("hermes_no")
         return out
 
-    def hermes_asks(self, command: str, description: str, **kw: Any) -> str:
-        """Hermes's own question, inside a call of computer_use: may Talaria drive this computer? Asked once a session,
-        in the capsule. A new capture would renumber the controls under this very call, so a yes only answers « deny »
-        here: the call leaves again (see `call`), and is then granted."""
-        if self._allowed:
-            return "session" if kw.get("allow_session", True) else "once"
-        try:
-            self._ask(_say("ask_hermes"), "", self._cancelled)
-        except Stopped:
-            self._answer = "stop"
-            return "deny"
-        except Ended as end:
-            self._answer = str(end)
-            return "timeout"
-        self._allowed, self._answer = True, "yes"
-        try:
-            from tools.approval import get_current_session_key  # noqa: PLC0415 - Hermes core, present at run time
-            self._grants = get_current_session_key()
-        except ImportError:
-            pass
-        return "deny"
-
     def new_session(self) -> None:
-        """A new voice session: Hermes's question is asked again, and what it had been granted is taken back."""
-        self._allowed, self._unasked, self._told_unseen, self._pieces = False, set(), "", []
-        if self._grants:
-            from tools.approval import clear_session  # noqa: PLC0415
-
-            clear_session(self._grants)
-            self._grants = ""
+        """A new voice session starts."""
+        self._told_unseen, self._pieces = "", []
 
     # What the brain sees
     def _seen(self, raw: Any) -> Screen:
@@ -1583,7 +1516,6 @@ class Driver:
         ends; never for one that did not run."""
         results = []
         stop = False
-        self._cancelled = cancelled
         for c in calls:
             if stop or cancelled():
                 results.append({"call_id": c.get("call_id"), "result": {"ok": False, "skipped": True,
@@ -1723,18 +1655,11 @@ class Driver:
             if copied is None or not _copy(text):
                 return None
 
-            def again() -> None:   # after a question: what the user copied meanwhile is theirs, and is given back
-                held = _clipboard()
-                if held is None:
-                    raise Ended("moved")
-                if held != text.replace("\r\n", "\n"):
-                    self._copied = held
-                _copy(text)
             self._copied, self._pastes = copied, self._pastes + 1
             later = threading.Timer(self._clip_hold, self._give_back, args=(self._pastes,))
             later.daemon = True
             try:
-                return self.call({"action": "key", "keys": "ctrl+v"}, again)
+                return self.call({"action": "key", "keys": "ctrl+v"})
             finally:
                 self._pasted = (text.replace("\r\n", "\n"), self.clock())   # as _clipboard() reads it
                 later.start()
@@ -2479,6 +2404,9 @@ class Driver:
         return words + (tr(" : ", ": ", ": ", ": ") + said.format(short(_shown(text), 60)) if text else "") + tr(" ?", "?", "?", "?"), f"{what} {verb}".strip(), to
 
     def step(self, name: str, args: dict[str, Any], cancelled: Callable[[], bool]) -> dict[str, Any]:
+        gesture = name in ("click", "type_text", "press_keys", "scroll", "drag")
+        if gesture and not self.allowed:
+            raise Ended("hands_first")
         self._ax_fresh_target, self._quick_before = None, None
         self._asked, self._access, self._about, self.sending = "", False, str(args.get("about") or ""), False
         self._to, self._going = _shown(args.get("to") or ""), False
@@ -2492,7 +2420,7 @@ class Driver:
             self._look(with_image=False)
             if not self.screen.app or self._front() != (self.shown.app, self.shown.title):
                 return {"ok": False, "cancelled": True, "error": "Not run: another window took over the front while the network was gone. Go on from the new screen."}
-        if name in ("click", "type_text", "press_keys", "scroll", "drag"):
+        if gesture:
             if self.screen.hidden:  # it may have gone since: an address opened, another app in front
                 self._look(with_image=False)
             if (refused := self._guard({"action": "scroll"}, "none", "", cancelled)):
@@ -2844,6 +2772,15 @@ def _ok(out: Any) -> bool:
     except ValueError:
         pass
     return '"error"' not in text
+
+
+def _turned_down(out: Any) -> bool:
+    """Hermes did not let that gesture through, whatever its words: it names the gesture, and does not say how it went as for one it tried."""
+    try:
+        said = out if isinstance(out, dict) else json.loads(out)
+        return "error" in said and "ok" not in said and ("action" in said or str(said["error"]).lower().startswith("blocked")) or said.get("code") == "human_has_control"
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 def _err(out: Any) -> dict[str, Any]:

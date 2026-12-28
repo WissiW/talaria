@@ -575,9 +575,9 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
     if not load_computer_use():
         out(json.dumps({"ok": False, "error": brain.spoken("no_driver")}, ensure_ascii=False))
         return 1
-    from .driver import answer_desktop_approvals  # noqa: PLC0415
-
-    answer_desktop_approvals()
+    brain.nobody_to_ask()
+    if sys.stdin.isatty():   # the person is there: Hermes asks them itself, in this terminal
+        os.environ["HERMES_INTERACTIVE"] = "1"
     driver = Driver(lambda a: dispatch("computer_use", a), their_policy(setting), approvals=approvals_mode())
     started = time.monotonic()
     first = driver.look()

@@ -1,10 +1,7 @@
-"""Reported from a Windows 11 ARM laptop: clicks waiting for a yes nobody sees, and Click to Do taken for the app."""
+"""Reported from a Windows 11 ARM laptop: Click to Do taken for the app."""
 import json
-import os
-import sys
-import types
 
-from talaria.driver import Driver, answer_desktop_approvals, front_window_app, is_overlay
+from talaria.driver import Driver, front_window_app, is_overlay
 from talaria.safety import Policy
 
 NOTEPAD = """capture mode=ax 1000x500 app=Notepad.exe window='Sans titre'
@@ -12,26 +9,6 @@ NOTEPAD = """capture mode=ax 1000x500 app=Notepad.exe window='Sans titre'
   #1 Edit 'Texte' @ (10, 40, 900, 400)
 """
 OVERLAY = "capture mode=ax 1000x500 app=ClickToDo.exe window=''\n0 interactable element(s):\n"
-
-
-def test_hermes_s_desktop_prompts_go_to_whoever_can_ask_the_user(monkeypatch):
-    seen = {}
-    tool = types.ModuleType("tools.computer_use.tool")
-    tool.set_approval_callback = lambda cb: seen.setdefault("cb", cb)
-    for name, mod in {"tools": types.ModuleType("tools"), "tools.computer_use": types.ModuleType("tools.computer_use"),
-                      "tools.computer_use.tool": tool}.items():
-        monkeypatch.setitem(sys.modules, name, mod)
-    monkeypatch.setenv("HERMES_EXEC_ASK", "1")
-    monkeypatch.delenv("HERMES_INTERACTIVE", raising=False)
-    assert answer_desktop_approvals() and not seen
-    assert os.environ["HERMES_INTERACTIVE"] == "1" and "HERMES_EXEC_ASK" not in os.environ
-    asks = lambda command, description, **kw: "deny"  # noqa: E731
-    assert answer_desktop_approvals(asks) and seen["cb"] is asks
-
-
-def test_without_hermes_nothing_breaks(monkeypatch):
-    monkeypatch.setitem(sys.modules, "tools.computer_use.tool", None)
-    assert answer_desktop_approvals() is False
 
 
 def test_shell_layers_are_not_the_app_in_front():

@@ -70,6 +70,11 @@ const LOCALES = {
     writesText: "With this model, it does not speak: write to it.",
     offText: "Approvals are off in Hermes: it runs commands without asking and no longer gives you three seconds. Sending, publishing, paying, deleting, giving an access or starting your agent still waits for your yes.",
     offLink: "Turn them back on in Hermes",
+    handsTitle: "Mouse and keyboard",
+    handsText: "Hermes does not let Talaria use the mouse and the keyboard yet. Copy this text, then paste it in Hermes's settings, in the “Command Allowlist” field. If something is there already, put a comma in between.",
+    handsAll: "Hermes lets Talaria use the mouse and the keyboard.",
+    handsScope: "Allowed: {n}. This holds for every agent of this profile, not only for Talaria.",
+    handsLink: "Open this setting in Hermes",
     waiting: "I'm listening",
     listeningSub: "Speak normally, in any app.",
     onIt: "I'm on it",
@@ -311,6 +316,11 @@ const LOCALES = {
     writesText: "Avec ce modèle, elle ne parle pas : écris-lui.",
     offText: "Les validations sont coupées dans Hermes : elle lance les commandes sans demander et ne te laisse plus trois secondes. Envoyer, publier, payer, supprimer, donner un accès ou lancer ton agent attend toujours ton oui.",
     offLink: "Les remettre dans Hermes",
+    handsTitle: "Souris et clavier",
+    handsText: "Hermes ne laisse pas encore Talaria utiliser la souris et le clavier. Copie ce texte, puis colle-le dans les réglages de Hermes, dans le champ « Liste d'autorisation des commandes ». S'il y a déjà quelque chose, mets une virgule entre les deux.",
+    handsAll: "Hermes laisse Talaria utiliser la souris et le clavier.",
+    handsScope: "Accords donnés : {n}. Ils valent pour tous les agents de ce profil, pas seulement pour Talaria.",
+    handsLink: "Ouvrir ce réglage dans Hermes",
     waiting: "Je t'écoute",
     listeningSub: "Parle normalement, dans n'importe quelle app.",
     onIt: "Je m'en occupe",
@@ -552,6 +562,11 @@ const LOCALES = {
     writesText: "Con este modelo, no habla: escríbele.",
     offText: "Las validaciones están desactivadas en Hermes: ejecuta los comandos sin preguntar y ya no te deja tres segundos. Enviar, publicar, pagar, eliminar, dar un acceso o poner en marcha a tu agente sigue esperando tu sí.",
     offLink: "Volver a activarlas en Hermes",
+    handsTitle: "Ratón y teclado",
+    handsText: "Hermes aún no deja que Talaria use el ratón y el teclado. Copia este texto y pégalo en los ajustes de Hermes, en el campo «Lista de comandos permitidos». Si ya hay algo, pon una coma entre los dos.",
+    handsAll: "Hermes deja que Talaria use el ratón y el teclado.",
+    handsScope: "Permisos dados: {n}. Valen para todos los agentes de este perfil, no solo para Talaria.",
+    handsLink: "Abrir este ajuste en Hermes",
     waiting: "Te escucho",
     listeningSub: "Habla con normalidad, en cualquier app.",
     onIt: "Me encargo",
@@ -793,6 +808,11 @@ const LOCALES = {
     writesText: "Mit diesem Modell spricht sie nicht: Schreib ihr.",
     offText: "Die Freigaben sind in Hermes ausgeschaltet: Befehle führt sie ohne Frage aus, und die drei Sekunden entfallen. Senden, Veröffentlichen, Bezahlen, Löschen, das Erteilen eines Zugriffs oder der Start deines Agenten wartet weiter auf dein Ja.",
     offLink: "In Hermes wieder einschalten",
+    handsTitle: "Maus und Tastatur",
+    handsText: "Hermes lässt Talaria noch nicht an Maus und Tastatur. Kopiere diesen Text und füge ihn in den Einstellungen von Hermes in das Feld „Befehls-Whitelist“ ein. Steht dort schon etwas, setz ein Komma dazwischen.",
+    handsAll: "Hermes lässt Talaria Maus und Tastatur benutzen.",
+    handsScope: "Erlaubt: {n}. Das gilt für alle Agenten dieses Profils, nicht nur für Talaria.",
+    handsLink: "Diese Einstellung in Hermes öffnen",
     waiting: "Ich höre zu",
     listeningSub: "Sprich ganz normal, in jeder App.",
     onIt: "Ich kümmere mich darum",
@@ -1012,7 +1032,7 @@ const CSS = `
 .tal .tal-quiet[aria-disabled]{color:var(--tal-mute);cursor:default}.tal-soft+.tal-quiet{margin-top:12px}
 .tal code{margin-top:12px;padding:8px 12px;border-radius:4px;font-family:var(--dt-font-mono,monospace);font-size:var(--tal-small);user-select:all;overflow-wrap:anywhere;background:var(--tal-field);box-shadow:inset 0 0 0 1px var(--tal-line)}
 .tal-alarm{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;width:min(100%,32rem);margin-top:16px;padding:12px 14px;border-radius:4px;text-align:left;background:color-mix(in srgb,var(--ui-orange) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ui-orange) 45%,transparent)}
-.tal-alarm>:first-child{color:color-mix(in srgb,var(--ui-orange) 72%,var(--tal-ink));margin-top:3px}.tal-alarm button{grid-column:2;justify-self:start}
+.tal-alarm>:first-child{color:color-mix(in srgb,var(--ui-orange) 72%,var(--tal-ink));margin-top:3px}.tal-alarm>:not(:first-child){grid-column:2;justify-self:start}.tal .tal-alarm code{margin:8px 0}
 .tal .tal-link{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border-radius:4px;font-size:var(--tal-small);font-weight:500;color:var(--tal-mute)}.tal .tal-link:hover{color:var(--tal-ink);background:var(--tal-field)}
 .tal-link .codicon{transition:transform .15s}.tal-link[aria-expanded=false] .codicon{transform:rotate(-90deg)}
 .tal .tal-jump{position:absolute;z-index:1;top:14px;right:14px}
@@ -1669,6 +1689,9 @@ function approvalsHref() {
   return `/settings?${new URLSearchParams({ ...(profile ? { agentProfile: profile } : {}), panel: 'settings', tab: 'config:safety' })}`
 }
 
+/** Windows and Linux: how many of the lines Talaria needs are in Hermes's list, and whom they are for. The person alone writes in it. */
+const handsScope = ({ hands: { missing, of } }, t) => t('handsScope').replace('{n}', `${of - missing.length}/${of}`)
+
 const code = (text, key) => jsx('code', { children: text }, key)
 const soft = (text, key) => jsx('p', { className: 'tal-soft', children: text }, key)
 
@@ -1696,6 +1719,10 @@ function Home({ state, t, models, onShortcut }) {
       jsx(Codicon, { name: 'warning' }), jsx('p', { children: t('offText') }),
       jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t('offLink') })
     ] }, 'off') : null,
+    state.hands?.missing.length && now !== 'install' ? jsxs('div', { className: 'tal-alarm', children: [
+      jsx(Codicon, { name: 'warning' }), jsx('h3', { children: t('handsTitle') }), jsx('p', { children: t('handsText') }), code(state.hands.missing.join(', ')), jsx('p', { children: handsScope(state, t) }),
+      jsx('button', { type: 'button', className: 'tal-inline', onClick: () => host.navigate(approvalsHref()), children: t('handsLink') })
+    ] }, 'hands') : null,
     ...rest,
     state.install_note === 'setup' ? soft(t('toolsOff'), 'tools') : null,
     state.install_note === 'setup' ? code('hermes talaria setup --apply', 'setup') : null,
@@ -1778,6 +1805,7 @@ function Guard({ state, t }) {
     jsx('h2', { children: t('guardTitle') }),
     jsxs('div', { className: 'tal-guard', children: [
       order, part(t('yesTitle'), note(t('yesText'))), ...(approvals(state) === 'on' ? [part(t('secondsTitle'), note(t('secondsText')))] : []), part(t('neverTitle'), never),
+      state.hands && !state.hands.missing.length ? part(t('handsTitle'), note(`${t('handsAll')} ${handsScope(state, t)}`)) : null,
       state.running && state.brain?.protected ? jsx(Protect, { state, t }, 'add') : null
     ] }),
     jsx(More, { title: t('seesTitle'), children: [['', t(alone(state) ? 'seesTextGemini' : 'seesText')], ...(canHold(state) ? [['', t('seesHeld')]] : [])] })

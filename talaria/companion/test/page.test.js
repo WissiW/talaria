@@ -796,6 +796,30 @@ test('the three seconds are promised only when Hermes is known to give them; the
   }
 })
 
+test('Windows and Linux: the lines Hermes lacks for the mouse and the keyboard, where they go, and whom they are for', async () => {
+  const missing = ['cua:scroll:background', 'cua:drag:background']
+  const field = { en: 'Command Allowlist', fr: "Liste d'autorisation des commandes", es: 'Lista de comandos permitidos', de: 'Befehls-Whitelist' }   // as Hermes Desktop names it
+  for (const language of LANGUAGES) {
+    for (const state of [PC, { ...CLOSED, platform: 'linux' }]) {
+      const page = await open({ ...state, hands: { missing, of: 7 } }, { language })
+      const words = page.words, told = page.text()
+      const scope = given => plain(words.handsScope.replace('{n}', given))
+      for (const said of [words.handsTitle, words.handsText, scope('5/7')]) assert.ok(told.includes(plain(said)), said)
+      assert.ok(words.handsText.includes(field[language]))
+      assert.deepEqual(page.find(node => node.type === 'code').map(text), [missing.join(', ')], 'that field takes them on one line, with commas')
+      await page.press(words.handsLink)
+      assert.deepEqual(page.kit.went, ['/settings?panel=settings&tab=config%3Asafety'])
+      page.state({ ...state, hands: { missing: [], of: 7 } })
+      const all = page.text()
+      assert.ok(all.includes(plain(words.handsAll)) && all.includes(scope('7/7')) && !all.includes(plain(words.handsText)))
+      for (const without of [state, { ...state, running: false, installed: false, hands: { missing, of: 7 } }]) {
+        page.state(without)
+        assert.ok(!page.text().includes(plain(words.handsText)))
+      }
+    }
+  }
+})
+
 test('the agent does not answer: why, and a way to try again', async () => {
   const page = await open(CLOSED)
   page.state(null)

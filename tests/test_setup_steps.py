@@ -75,6 +75,9 @@ class Steps:
     def hermes(self):
         return "/bin/hermes"
 
+    def hands_missing(self):
+        return None
+
     def enable_tools(self, cli, *a):
         self.done.append("tools")
         return self.tools

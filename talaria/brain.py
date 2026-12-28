@@ -25,7 +25,7 @@ voice says aloud. The model's credential stays inside Hermes (Hermes's own provi
                   "proved": false when the user stopped it or gave no yes, when a read found nothing, when no window came for
                   an app: its stage is neither done nor failed
     app → brain   {"type": "results", "id", "results": [{"call_id", "result"}], "image", "elements"?, "context"?}
-                  A result {"ok": false, "ended"} waited for a yes that did not come: `ended` is said, and that is all.
+                  A result {"ok": false, "ended"} waited for a yes that did not come, or Hermes did not allow it: `ended` is said, and that is all.
                   "seen": false on open_app or open_url: asked to open, and no window of it came in front, so the brain looks
                   before it says so; true when one did; left out when that cannot be known
     brain → app   {"type": "countdown", "seconds", "text", "ask"?, "control"?, "kind"?, "long"?, "about"?, "to"?, "reads"?}  (Windows and
@@ -139,6 +139,7 @@ from . import agenda, gestures, live, live_rtc, safety
 from . import sound as volume
 from .context import BEHIND
 from .i18n import lang, short
+from .setup_steps import hands_missing
 
 DEFAULT_PROVIDER = "nous"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"   # fastest with no failed step in the screen benchmark of 2026-12-20 (5 models, 4 runs each)
@@ -1214,6 +1215,12 @@ SPOKEN: dict[str, dict[str, str]] = {
                   "en": "Hermes's computer_use tool is missing: run “hermes computer-use install”, then try again.",
                   "es": "Falta la herramienta computer_use de Hermes: ejecuta «hermes computer-use install» y vuelve a intentarlo.",
                   "de": "Das Werkzeug computer_use von Hermes fehlt: Führe „hermes computer-use install“ aus und versuche es erneut."},
+    "hands_first": {"fr": "Hermes n'a pas encore autorisé Talaria à utiliser la souris et le clavier : la page Talaria dans Hermes montre comment faire.",
+                    "en": "Hermes has not allowed Talaria to use the mouse and the keyboard yet: the Talaria page in Hermes shows how.",
+                    "es": "Hermes aún no permite que Talaria use el ratón y el teclado: la página de Talaria en Hermes explica cómo hacerlo.",
+                    "de": "Hermes lässt Talaria noch nicht an Maus und Tastatur: Die Talaria-Seite in Hermes zeigt, wie es geht."},
+    "hermes_no": {"fr": "Hermes a refusé ce geste, alors je m'arrête là.", "en": "Hermes did not allow this, so I stopped there.",
+                  "es": "Hermes no ha permitido este gesto, así que me detengo aquí.", "de": "Hermes hat das nicht erlaubt, also höre ich hier auf."},
     "agent_failed": {"fr": "Ton agent n'a pas pu finir. Redemande-le-moi et je le relance.",
                      "en": "Your agent could not finish. Ask me again and I will start it over.",
                      "es": "Tu agente no ha podido terminar. Pídemelo otra vez y lo vuelvo a lanzar.",
@@ -1239,10 +1246,6 @@ SPOKEN: dict[str, dict[str, str]] = {
     "ask_return": {"fr": "Ça peut cliquer sur « {name} » : j'appuie sur Entrée ?", "en": "This may click “{name}”: shall I press Enter?",
                    "es": "Esto puede hacer clic en «{name}»: ¿pulso Intro?", "de": "Das kann auf „{name}“ klicken: Soll ich Enter drücken?"},
     "ask_site": {"fr": "J'ouvre « {name} » ?", "en": "Shall I open “{name}”?", "es": "¿Abro «{name}»?", "de": "Soll ich „{name}“ öffnen?"},
-    "ask_hermes": {"fr": "Hermes demande : Talaria peut utiliser la souris et le clavier pour cette séance ?",
-                   "en": "Hermes asks: may Talaria use the mouse and keyboard for this session?",
-                   "es": "Hermes pregunta: ¿puede Talaria usar el ratón y el teclado en esta sesión?",
-                   "de": "Hermes fragt: Darf Talaria in dieser Sitzung Maus und Tastatur benutzen?"},
     # What runs in a terminal, or is typed where it may.
     "run": {"fr": "Dans le terminal : {name}", "en": "In the terminal: {name}", "es": "En el terminal: {name}", "de": "Im Terminal: {name}"},
     "ask_run": {"fr": "Je lance « {name} » ?", "en": "Shall I run “{name}”?", "es": "¿Ejecuto «{name}»?", "de": "Soll ich „{name}“ ausführen?"},
@@ -3820,6 +3823,12 @@ class Calls:
         self.send({"type": "rtc_closed", **live_rtc.close(release_id)})
 
 
+def nobody_to_ask() -> None:
+    """Hermes then turns down what it would ask, at once. Its question would go out on the app's own channel, where it takes a line of JSON for an answer."""
+    for name in ("HERMES_INTERACTIVE", "HERMES_EXEC_ASK", "HERMES_GATEWAY_SESSION"):
+        os.environ.pop(name, None)
+
+
 def serve(setting: Callable[[str, Any], Any], **given: Any) -> int:
     """`hermes talaria brain`: JSON lines in, JSON lines out, until "quit" or end of input. Whatever ends it, no voice stays open."""
     calls = Calls(setting)
@@ -3843,6 +3852,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
            driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
+    nobody_to_ask()
     lock = threading.Lock()
 
     def send(message: dict[str, Any]) -> None:
@@ -3891,15 +3901,13 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         send({"type": "fatal", "error": live_rtc._scrub(exc)})
         return 1
     if drive and driver is None and dispatch:
-        from .driver import Driver, _cached_apps, answer_desktop_approvals, load_computer_use  # noqa: PLC0415 - Windows, Linux
+        from .driver import Driver, _cached_apps, load_computer_use  # noqa: PLC0415 - Windows, Linux
 
         if not load_computer_use():
             send({"type": "fatal", "error": spoken("no_driver")})
             return 1
         driver = Driver(lambda args: dispatch("computer_use", args), their_policy(setting),
                         approvals=commands.approvals_mode(), show=send, snap=lambda: ask_snap())
-        if answer_desktop_approvals(driver.hermes_asks):  # else each click waits for a yes asked where nobody looks
-            driver.new_session()
         threading.Thread(target=_cached_apps, args=(sys.platform,), daemon=True).start()   # slow on Windows, and a request gives the names of the open ones
     about = commands.choices(setting)
     approvals = about["approvals"]   # as the app knows it
@@ -4182,7 +4190,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             approvals = mode
             send({"type": "approvals", "mode": mode})
         if driver is not None and not task.get("behind"):   # done behind, it leaves the hands as they are
-            driver.approvals = mode
+            driver.approvals, driver.allowed = mode, not hands_missing()
             driver.policy = their_policy(setting)   # the user's lists of now
             if task.get("session") and task["session"] != voice.get("session"):
                 if "session" in voice:

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 TOOLSETS = ["tools", "enable", "computer_use", "browser"]
+# Windows and Linux: what Hermes's `command_allowlist` holds when it lets Talaria make each of its gestures (tools/computer_use/tool.py).
+HANDS = tuple(f"cua:{action}:background" for action in ("click", "double_click", "right_click", "type", "key", "scroll", "drag"))
 APPLE_TOOLS_WAIT = 45 * 60   # Apple's installer downloads its tools: several minutes on a slow line
 
 Runner = Callable[[Sequence[str], float], int]
@@ -55,6 +57,19 @@ def install_driver(cli: str, runner: Runner = run) -> bool:
         return False
     runner([cli, "computer-use", "install"], 900)
     return driver_ready(cli, runner)
+
+
+def hands_missing() -> Optional[list[str]]:
+    """Those of HANDS that Hermes does not have yet, as its settings are now. Only read: the person alone adds them. None when it needs none
+    (its approvals are off), or when nobody knows: it then says so itself, at the first gesture."""
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415 - no public reader for core settings yet (#3)
+        config = load_config() or {}
+        if (config.get("approvals") or {}).get("mode") in ("off", False):   # YAML reads a bare « off » as a no
+            return None
+        return [line for line in HANDS if line not in (config.get("command_allowlist") or [])]
+    except Exception:  # noqa: BLE001 - another Hermes
+        return None
 
 
 def apple_tools_ready(runner: Runner = run, developer: Optional[Callable[[], str]] = None) -> bool:

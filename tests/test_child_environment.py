@@ -94,17 +94,49 @@ def test_the_user_s_own_apps_get_no_key(keys, platform):
     assert given and not set(KEYS) & set(given[0])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for the browser")
-def test_the_user_s_browser_gets_no_key(monkeypatch, tmp_path, keys):
+def browser(tmp_path):
+    """A program that writes down the address it was given and the names of its environment; and where."""
     script, said = tmp_path / "browser", tmp_path / "said"
     script.write_text(f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
                       f"Path({str(said)!r} + '.part').write_text(json.dumps([sys.argv[1:], sorted(os.environ)]))\nos.rename({str(said)!r} + '.part', {str(said)!r})\n")
     script.chmod(0o755)
+    return script, said
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a script stands in for the browser")
+def test_the_user_s_browser_gets_no_key(monkeypatch, tmp_path, keys):
+    script, said = browser(tmp_path)
     monkeypatch.setenv("BROWSER", str(script))
-    driver.open_address("https://exemple.fr/a?b=1&c=2", platform="linux")
+    driver.open_address("https://exemple.fr/a?b=1&c=2")
     assert until(said.exists)
     asked, names = json.loads(said.read_text())
     assert asked == ["https://exemple.fr/a?b=1&c=2"] and not set(KEYS) & set(names)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows opens an address with the program its registry names")
+def test_what_windows_opens_an_address_with_gets_no_key(tmp_path, keys):
+    """For real: a kind of address of this test's own, and the program that Windows starts for it."""
+    import winreg
+    script, said = browser(tmp_path)
+    kind = f"talaria-test-{os.getpid()}"
+    root = "Software\\Classes\\" + kind
+    folders = [root, root + "\\shell", root + "\\shell\\open", root + "\\shell\\open\\command"]
+    try:
+        for folder, name, value in ((folders[0], "URL Protocol", ""), (folders[-1], "", f'"{sys.executable}" "{script}" "%1"')):
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, folder) as key:
+                winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        driver.open_address(kind + ":a?b=1&c=2")
+        assert until(said.exists, 60)
+    finally:
+        for folder in reversed(folders):
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, folder)
+    asked, names = json.loads(said.read_text())
+    assert asked == [kind + ":a?b=1&c=2"] and "SYSTEMROOT" in names and not set(KEYS) & set(names)
+
+
+def test_nothing_is_opened_from_the_process_that_holds_the_keys():
+    here = Path(driver.__file__).parent
+    assert not [(path.name, way) for path in here.rglob("*.py") for way in ("startfile", "import webbrowser", "webbrowser.open") if way in path.read_text("utf-8")]
 
 
 def test_what_stays_behind_a_copy_on_linux_gets_no_key(monkeypatch, keys):

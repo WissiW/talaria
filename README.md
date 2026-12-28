@@ -303,6 +303,8 @@ update can turn a feature off but never stop the plugin from loading. `hermes pl
   [GHSA-mj5m-39jp-73vg](https://github.com/otsoa-dubief/talaria/security/advisories/GHSA-mj5m-39jp-73vg), and testing
   on Windows 11.
 
+Built at [Taskaway](https://www.taskaway.fr), an AI agency in Rouen, France.
+
 ## License
 
 Copyright © 2026 Otsoa Dubief. Released under the [GNU Affero General Public License v3.0](LICENSE).

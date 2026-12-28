@@ -1215,6 +1215,8 @@ class Driver:
         self._moved: Optional[tuple[float, str, str]] = None  # the last gesture not looked at yet: when, its name, the list before it
         self._quick_before: Optional[tuple[Optional[tuple[str, str, tuple[tuple[tuple[str, str], int], ...]]], float]] = None
         self._looked_at, self._stale = 0.0, False   # when the controls were last read, and whether a gesture went through since
+        self._warm_lock = threading.Lock()
+        self._warming = False
         self.waited = False   # the brain waited for the network since it was shown the screen: up to a minute and a half
 
     def call(self, args: dict[str, Any], again: Optional[Callable[[], None]] = None) -> Any:
@@ -1420,6 +1422,27 @@ class Driver:
                 break   # an empty window is still being drawn
             previous = now
         return self.clock() - start
+
+    def warm(self) -> None:
+        """Warms the computer_use daemon (and retries an empty app list) on session open so the first look
+        does not pay cold startup or wait after Hermes releases an idle driver. Single-flight; silent on error."""
+        with self._warm_lock:
+            if self._warming:
+                return
+            self._warming = True
+        try:
+            try:
+                self.raw_call({"action": "list_windows"})
+            except Exception:  # noqa: BLE001 - best-effort warm-up
+                pass
+            if self.platform != "darwin" and not _APP_CACHE.get(self.platform):
+                try:
+                    _cached_apps(self.platform)
+                except Exception:  # noqa: BLE001 - best-effort warm-up
+                    pass
+        finally:
+            with self._warm_lock:
+                self._warming = False
 
     def look(self) -> dict[str, Any]:
         """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no

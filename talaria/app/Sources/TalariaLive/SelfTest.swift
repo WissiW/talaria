@@ -2584,6 +2584,7 @@ enum SelfTest {
             behind.noisy = { noise }
             behind.pace = 0.2
             behind.work?.look = { spot }
+            behind.work?.locked = { false }   // the Mac these run on may be
             behind.work?.clock = { Date(timeIntervalSinceNow: away) }
             behind.work?.makeBrain = { let brain = BrainProcess(); brain.testCommand = command + old; brains.append(brain); return brain }
             return behind
@@ -8252,7 +8253,7 @@ enum SelfTest {
         all("Un ordre écrit dans la fenêtre de l'agent se montre en entier", [
             ("écrit", room.ask([type(task)]).shown, asks + task), ("à ton agent", room.ask([type(task, "", agent)]).shown, asks + task), ("dicté", room.ask([type(task, "user")]).shown, asks + task),
             ("en deux gestes", room.ask([type(task, enter: false), press("return")]).shown, asks + task), ("le bouton", room.ask([type(task, enter: false), send]).shown, asks + task),
-            ("deux lignes", room.ask([type("Range", enter: false), press("shift+return"), type("tout"), press("return")]).shown, asks + "Range tout"), ("sans l'envoyer", room.ask([type("a\nb", enter: false)]).shown, "")])
+            ("deux lignes", room.ask([type("Range", enter: false), press("shift+return"), type("tout"), press("return")]).shown, asks + "Range\ntout"), ("sans l'envoyer", room.ask([type("a\nb", enter: false)]).shown, "")])
         room.front(["Hermes"], [("AXButton", "Envoyer"), ("AXTextArea", "Message")], focus: ("Message", ["AXTextArea", "AXWindow"]))
         Inspector.testField = { task }   // they wrote it themselves, or an earlier request did
         let waiting = [press("return"), send].map { room.ask([$0]).shown }

@@ -163,8 +163,8 @@ const LOCALES = {
     voiceText: "The one that listens and answers. You hear a change at your next call.",
     voiceHermes: "With your Nous account, it is the one you chose in Hermes.",
     turns: "Turn by turn",
-    voiceTurns: "While it speaks or works, it does not listen: stop it with its buttons. Your voice stays on this Mac. Its own is set in Hermes, and what it says goes through that service.",
-    voiceTurnsPc: "While it speaks or works, it does not listen: stop it with its buttons. Its voice and dictation are set in Hermes, and what you both say goes through those services.",
+    voiceTurns: "After each answer, it listens for up to ten seconds: turn its microphone off before you talk to someone else. While it speaks or works, it does not listen: stop it with its buttons. Esc cuts its voice. Your voice stays on this Mac. Its own is set in Hermes, and what it says goes through that service.",
+    voiceTurnsPc: "After each answer, it listens for up to ten seconds: turn its microphone off before you talk to someone else. While it speaks or works, it does not listen: stop it with its buttons. Esc cuts its voice. Its voice and dictation are set in Hermes, and what you both say goes through those services.",
     voiceHeard: "The voice you hear",
     voiceKey: "First add your Gemini key in Hermes: Settings → Plugins → Talaria.",
     startValue: "starting value",
@@ -416,8 +416,8 @@ const LOCALES = {
     voiceText: "Celle qui t'écoute et te répond. Un changement s'entend au prochain appel.",
     voiceHermes: "Avec ton compte Nous, c'est celle que tu as choisie dans Hermes.",
     turns: "Chacun son tour",
-    voiceTurns: "Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Ta voix reste sur ce Mac. La sienne se règle dans Hermes, et ce qu'elle dit passe par ce service.",
-    voiceTurnsPc: "Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Sa voix et la dictée se règlent dans Hermes, et ce que vous dites passe par ces services.",
+    voiceTurns: "Après chaque réponse, elle écoute dix secondes : coupe son micro avant de parler à quelqu'un d'autre. Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Échap coupe sa voix. Ta voix reste sur ce Mac. La sienne se règle dans Hermes, et ce qu'elle dit passe par ce service.",
+    voiceTurnsPc: "Après chaque réponse, elle écoute dix secondes : coupe son micro avant de parler à quelqu'un d'autre. Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Échap coupe sa voix. Sa voix et la dictée se règlent dans Hermes, et ce que vous dites passe par ces services.",
     voiceHeard: "La voix que tu entends",
     voiceKey: "Ajoute d'abord ta clé Gemini dans Hermes : Paramètres → Plugins → Talaria.",
     startValue: "réglage de départ",
@@ -669,8 +669,8 @@ const LOCALES = {
     voiceText: "La que te escucha y te responde. El cambio se oye en la próxima llamada.",
     voiceHermes: "Con tu cuenta de Nous, es la que elegiste en Hermes.",
     turns: "Por turnos",
-    voiceTurns: "Mientras habla o trabaja, no te escucha: párala con sus botones. Tu voz se queda en este Mac. La suya se elige en Hermes, y lo que dice pasa por ese servicio.",
-    voiceTurnsPc: "Mientras habla o trabaja, no te escucha: párala con sus botones. Su voz y el dictado se eligen en Hermes, y lo que decís pasa por esos servicios.",
+    voiceTurns: "Después de cada respuesta, escucha diez segundos: apaga su micrófono antes de hablar con otra persona. Mientras habla o trabaja, no te escucha: párala con sus botones. Esc corta su voz. Tu voz se queda en este Mac. La suya se elige en Hermes, y lo que dice pasa por ese servicio.",
+    voiceTurnsPc: "Después de cada respuesta, escucha diez segundos: apaga su micrófono antes de hablar con otra persona. Mientras habla o trabaja, no te escucha: párala con sus botones. Esc corta su voz. Su voz y el dictado se eligen en Hermes, y lo que decís pasa por esos servicios.",
     voiceHeard: "La voz que oyes",
     voiceKey: "Añade primero tu clave de Gemini en Hermes: Configuración → Plugins → Talaria.",
     startValue: "valor inicial",
@@ -922,8 +922,8 @@ const LOCALES = {
     voiceText: "Sie hört dir zu und antwortet dir. Eine Änderung hörst du beim nächsten Aufruf.",
     voiceHermes: "Mit deinem Nous-Konto ist es die, die du in Hermes gewählt hast.",
     turns: "Abwechselnd",
-    voiceTurns: "Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Deine Stimme bleibt auf diesem Mac. Ihre stellst du in Hermes ein, und was sie sagt, läuft über diesen Dienst.",
-    voiceTurnsPc: "Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Ihre Stimme und das Diktat stellst du in Hermes ein, und was ihr sagt, läuft über diese Dienste.",
+    voiceTurns: "Nach jeder Antwort hört sie zehn Sekunden zu: Schalte ihr Mikrofon aus, bevor du mit jemand anderem sprichst. Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Esc stoppt ihre Stimme. Deine Stimme bleibt auf diesem Mac. Ihre stellst du in Hermes ein, und was sie sagt, läuft über diesen Dienst.",
+    voiceTurnsPc: "Nach jeder Antwort hört sie zehn Sekunden zu: Schalte ihr Mikrofon aus, bevor du mit jemand anderem sprichst. Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Esc stoppt ihre Stimme. Ihre Stimme und das Diktat stellst du in Hermes ein, und was ihr sagt, läuft über diese Dienste.",
     voiceHeard: "Die Stimme, die du hörst",
     voiceKey: "Füge zuerst deinen Gemini-Schlüssel in Hermes hinzu: Einstellungen → Plugins → Talaria.",
     startValue: "Startwert",
@@ -1958,10 +1958,10 @@ const capital = name => name.charAt(0).toUpperCase() + name.slice(1)
 /** The service, then the voice one hears. */
 function VoiceRow({ state, t }) {
   const { choose, error, busy } = useChoices(state, t)
-  const { engine, gemini_key: key, heard, heard_start: first, voices } = state.brain
+  const { engine, gemini_key: key, heard, heard_start: first, voices, accent } = state.brain
   const theirs = engine === 'turns' ? 'voiceTurns' : engine === 'gpt-live' && voices && !voices.length ? 'voiceHermes' : ''   // set in Hermes
   const services = VOICES.map(([id, name]) => [id, name || t(id)])
-  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (theirs && ' ' + t(theirs)), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
+  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (theirs && ' ' + t(theirs)) + (engine === 'turns' && accent ? ' ' + accent : ''), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
     jsx(Pick, { name: t('voice'), label: services.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
       ...services.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
       key ? null : jsx('p', { id: 'tal-nokey', children: t('voiceKey') }, 'nokey')

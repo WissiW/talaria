@@ -659,6 +659,10 @@ test('turn by turn, on the three systems: no voice to choose here, and what one 
       assert.equal(all(row, node => node.type === 'menu').length, 1, 'the service alone')
       assert.equal(text(all(row, node => node.type === 'trigger')[0]), plain(page.words.turns))
       assert.ok(told('voiceText') && told(state === RUNNING ? 'voiceTurns' : 'voiceTurnsPc') && !told(state === RUNNING ? 'voiceTurnsPc' : 'voiceTurns') && !told('voiceHermes'), text(row))
+      page.state({ ...state, brain: { ...BRAIN, engine: 'turns', gemini_key: false, heard: '', heard_start: '', voices: [], accent: 'Mets fr-FR-DeniseNeural.' } })
+      assert.ok(text(page.row(page.words.voice)).includes('Mets fr-FR-DeniseNeural.'), 'a voice of Hermes in another language')
+      page.state({ ...state, brain: { ...BRAIN, accent: 'Mets fr-FR-DeniseNeural.' } })
+      assert.ok(!text(page.row(page.words.voice)).includes('Mets fr-FR-DeniseNeural.'), 'not the voice in use')
     }
   }
 })

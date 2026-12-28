@@ -13,9 +13,11 @@ const BEGIN_MS = 10000   // nobody speaks by then: the microphone rests
 const PAUSE_MS = 1200    // their sentence is over
 const MOST_MS = 60000
 const SOUND_MS = 20000   // no sound by then: none will come
+const FIRST_MS = 90000   // the first of a session: Hermes may be downloading what speaks
 const ROOM_MS = 3000     // how loud the room is: the quietest of these
 const QUIET = 0.015      // never a voice under it
 const LOUD = 3           // a voice: this many times the room
+const FAR = 4            // this many times lower than theirs: somebody else, further away
 
 class Turns {
   constructor ({ brain, page, session, clock = Date.now, later = setTimeout }) {
@@ -32,7 +34,7 @@ class Turns {
   }
 
   start (mic) {
-    Object.assign(this, { open: true, muted: mic === false, doing: '', queue: [], told: false, since: 0, handedAt: 0 })
+    Object.assign(this, { open: true, muted: mic === false, doing: '', queue: [], told: false, since: 0, handedAt: 0, patience: FIRST_MS })
     this.soon(OPENING_MS)
     this.watch()
     this.session.onVoiceReady()
@@ -74,7 +76,7 @@ class Turns {
     const due = this.soonAt ? now >= this.soonAt : now - Math.max(this.since, this.handedAt) >= THEIRS_MS
     if (now >= this.soonAt) this.soonAt = 0
     if (this.doing === 'saying') {
-      if (!this.whole && now - this.soundAt >= SOUND_MS) this.failed()
+      if (!this.whole && now - this.soundAt >= this.patience) this.failed()
     } else if (this.doing && about !== this.about) {   // a question came, or something started: these words were not for it
       this.drop()
       this.owed = true
@@ -104,9 +106,9 @@ class Turns {
 
   // ── Their sentence ────────────────────────────────────────────────────────
 
-  /** `about`: the question it is for, 0 for none. */
-  record (about) {
-    Object.assign(this, { doing: 'listening', id: `hear-${++this.count}`, about, openedAt: this.clock(), begunAt: 0, loudAt: 0, loud: false, room: [], sent: false })
+  /** `about`: the question it is for, 0 for none. `openedAt`: since when they are waited for. */
+  record (about, openedAt = this.clock()) {
+    Object.assign(this, { doing: 'listening', id: `hear-${++this.count}`, about, openedAt, begunAt: 0, loudAt: 0, loud: false, theirs: 0, room: [], sent: false })
     this.page('turns:listen', this.id)
     this.session.onTurn('listens')
   }
@@ -114,8 +116,9 @@ class Turns {
   onLevel (level) {
     if (this.doing !== 'listening' || (!level && !this.room.length)) return   // exactly nothing: the microphone is starting
     const now = this.clock()
+    if (this.room.length) this.theirs = Math.max(this.theirs, Math.min(level, this.room.at(-1)[1]))   // twice in a row, as below
     this.room = [...this.room.filter(([at]) => now - at < ROOM_MS), [now, level]]
-    const loud = level > Math.max(QUIET, LOUD * Math.min(...this.room.map(([, heard]) => heard)))
+    const loud = level > Math.max(QUIET, LOUD * Math.min(...this.room.map(([, heard]) => heard)), this.theirs / FAR)
     if (loud) this.loudAt = now
     if (loud && this.loud && !this.begunAt) this.begunAt = now   // twice in a row: not a knock
     this.loud = loud
@@ -152,7 +155,10 @@ class Turns {
       this.owed = true
       return this.over()
     }
-    if (!text) return this.rest()
+    if (!text) {   // a cough, a chair: they still have what is left of their ten seconds
+      if (this.queue.length || this.clock() - this.openedAt >= BEGIN_MS) return this.rest()
+      return this.record(this.about, this.openedAt)
+    }
     this.doing = ''
     this.owed = true
     this.handedAt = this.clock()
@@ -202,6 +208,7 @@ class Turns {
     this.page('turns:hush')
     if (!this.told) this.session.onVoiceText(L('noSound') + ' ')
     this.told = true
+    this.patience = SOUND_MS
     this.said()
   }
 
@@ -227,6 +234,7 @@ class Turns {
       this.session.voiceFailed(L('failed', String(error || '').replace(/\.$/, '')))
     } else if (type === 'sound') {
       this.soundAt = this.clock()
+      this.patience = SOUND_MS
       this.page('turns:sound', { type, id, ...sound })
     } else if (type === 'said' && ok) {
       this.whole = true

@@ -179,13 +179,45 @@ test('a noisy room, a knock or a microphone that starts are not a voice; a voice
   assert.deepEqual(r.page.at(-1), ['turns:shut', true])
 })
 
-test('nothing was said after all: the microphone rests', async () => {
-  for (const nothing of [r => r.tell({ type: 'heard', id: r.speak(), text: '' }), r => { r.room(300, HUSHED); r.room(800, VOICE); r.room(1300, HUSHED); r.turns.onAudio({ id: r.turns.id, audio: '' }) }]) {
-    const r = await open(rig())
-    nothing(r)
-    r.pass(5000)
-    assert.deepEqual([r.session.rests, r.to('turns:listen').length, r.session.items], [true, 1, []])
-  }
+test('a cough: the microphone opens again for what is left of its ten seconds, then rests', async () => {
+  const r = await open(rig())
+  r.tell({ type: 'heard', id: r.speak(), text: '' })
+  assert.deepEqual([r.listens(), r.to('turns:listen').length], [true, 2])
+  r.room(7000, ROOM)
+  assert.ok(r.listens())
+  r.room(1000, ROOM)
+  assert.deepEqual([r.session.rests, r.to('turns:listen').length, r.session.items], [true, 2, []])
+  const spoke = await open(rig())
+  spoke.tell({ type: 'heard', id: spoke.speak(), text: '' })
+  spoke.says('Ouvre Notes')
+  spoke.pass(700)
+  assert.equal(spoke.asked('task').at(-1).text, 'Ouvre Notes')
+  const late = await open(rig())
+  const id = late.speak()
+  late.pass(9000)
+  late.tell({ type: 'heard', id, text: '' })
+  assert.deepEqual([late.session.rests, late.to('turns:listen').length], [true, 1])
+})
+
+test('a microphone that had not opened yet: it rests', async () => {
+  const r = await open(rig())
+  r.room(300, HUSHED); r.room(800, VOICE); r.room(1300, HUSHED)
+  r.turns.onAudio({ id: r.turns.id, audio: '' })
+  r.pass(5000)
+  assert.deepEqual([r.session.rests, r.to('turns:listen').length], [true, 1])
+})
+
+test('people who talk further away do not make their sentence longer', async () => {
+  const r = await open(rig())
+  r.room(300, HUSHED)
+  r.room(1500, 0.2)
+  for (let i = 0; i < 2; i++) { r.room(300, 0.04); r.room(500, ROOM) }
+  assert.deepEqual(r.page.at(-1), ['turns:shut', true])
+  const soft = await open(rig())
+  soft.room(300, HUSHED)
+  soft.room(1500, 0.2)
+  for (let i = 0; i < 4; i++) { soft.room(300, 0.08); soft.room(500, ROOM) }
+  assert.ok(soft.listens(), 'they end lower than they began')
 })
 
 test('a yes to the question it has just read', async () => {
@@ -258,6 +290,11 @@ test('which one? The answer said is the choice', async () => {
   assert.equal(r.asked('say').at(-1).text, 'Lequel ?')
   r.said()
   r.pass(400)
+  assert.equal(r.session.snapshot().choice_hint, L('choiceHint'))
+  r.room(10100, ROOM)
+  assert.deepEqual([r.session.rests, r.session.snapshot().choice_hint], [true, L('choiceClick')], 'nobody hears its number any more')
+  r.session.toggleMic()
+  r.pass(400)
   r.says('Le deuxième')
   r.pass(700)
   assert.equal(r.asked('task').at(-1).text, 'Le deuxième (2. Brasparts)')
@@ -273,7 +310,7 @@ test('a gesture done without a word: the microphone opens again a second later',
 })
 
 test('its voice is cut at once by the microphone button, a typed request, Escape, and the end; nothing left is said', async () => {
-  const cuts = { button: r => r.session.toggleMic(), typed: r => r.session.ask('Ouvre Notes'), escape: r => r.session.stopEverything(), end: r => r.session.stop() }
+  const cuts = { button: r => r.session.toggleMic(), typed: r => r.session.ask('Ouvre Notes'), escape: r => r.session.pressEscape(), stop: r => r.session.pressStop(), end: r => r.session.stop() }
   for (const [name, cut] of Object.entries(cuts)) {
     const r = await working()
     r.tell({ type: 'done', id: 'turn-1', text: 'C’est écrit.' })
@@ -291,6 +328,51 @@ test('its voice is cut at once by the microphone button, a typed request, Escape
     assert.ok(!r.page.slice(before + 1).some(([channel]) => ['turns:sound', 'turns:end'].includes(channel)) && !r.asked('say').length, name)
     assert.notEqual(r.session.mode, 'speaking', name)
   }
+})
+
+test('Escape and the stop button cut its voice alone: the session and the agent at work go on, and it listens', async () => {
+  for (const press of ['pressEscape', 'pressStop']) {
+    const r = await working()
+    assert.equal(r.session.snapshot().speaks, false)
+    r.tell({ type: 'tool', name: 'ask_agent' })
+    r.tell({ type: 'done', id: 'turn-1', text: 'Ton agent s’en occupe.' })
+    assert.deepEqual([r.ui.escape, r.session.snapshot().speaks], [true, true], press)
+    r.session[press]()
+    assert.deepEqual([r.ui.escape, r.session.phase, r.session.agentRuns, r.asked('stop_agent'), r.session.snapshot().speaks], [false, 'live', true, [], false], press)
+    r.pass(1300)
+    assert.ok(r.listens(), press)
+  }
+  const read = await working()
+  question(read)
+  read.said()
+  assert.equal(read.ui.escape, true, 'the question still waits: Escape is a no')
+  read.session.pressEscape()
+  assert.deepEqual([read.asked('cancel').length, read.session.phase], [1, 'live'])
+})
+
+test('a microphone they turned off: the next session opens without its sound, and says so', async () => {
+  const r = await open(rig())
+  r.session.toggleMic()
+  r.session.stop()
+  r.session.start()
+  r.tell({ type: 'token', id: r.asked('token').at(-1).id, ticket: { ok: true, engine: 'turns' } })
+  await settled()
+  assert.deepEqual([r.ui.chimes, r.session.phase, r.session.status, r.session.mode], [1, 'live', L('muted'), 'muted'])
+})
+
+test('a voice of Hermes in another language is told at the opening, and kept for the page', async () => {
+  const r = rig()
+  r.session.start()
+  r.tell({ type: 'ready', model: 'm', engine: 'turns', tickets: true, accent: 'before' })
+  assert.equal(r.session.snapshot().brain.accent, 'before')
+  r.tell({ type: 'token', id: r.asked('token')[0].id, ticket: { ok: true, engine: 'turns', accent: 'Mets une voix française.', note: 'Mets une voix française.' } })
+  await settled()
+  assert.deepEqual([r.session.snapshot().said, r.session.snapshot().brain.accent, r.asked('say')], ['Mets une voix française.', 'Mets une voix française.', []])
+  r.session.stop()
+  r.session.start()
+  r.tell({ type: 'token', id: r.asked('token').at(-1).id, ticket: { ok: true, engine: 'turns', accent: '' } })
+  await settled()
+  assert.deepEqual([r.session.items, r.session.snapshot().brain.accent], [[], ''])
 })
 
 test('the microphone button: off, the answers are still said and nobody listens; on again, it listens', async () => {
@@ -336,7 +418,6 @@ test('something to say while they speak waits for the end of their sentence; bef
 test('no sound: said once in the session, in writing, and everything goes on', async () => {
   const fails = {
     refused: r => r.tell({ type: 'said', id: r.asked('say').at(-1).id, ok: false }),
-    late: r => r.pass(20100),
     stalled: r => { r.pass(15000); r.tell({ type: 'sound', id: r.asked('say').at(-1).id, rate: 24000, pcm: 'AAA=' }); r.pass(15000); assert.equal(r.turns.doing, 'saying'); r.pass(5100) },
     unread: r => { const { id } = r.asked('say').at(-1); r.tell({ type: 'sound', id, file: 'AAA=' }); r.tell({ type: 'said', id, ok: true }); r.turns.onPlayed({ id, ok: false }) }
   }
@@ -361,6 +442,24 @@ test('no sound: said once in the session, in writing, and everything goes on', a
     assert.ok(L('noSound').length > 20 && !holdsYes(L('noSound')), 'told during a question, it must not pass for a yes: ' + language)
   }
   useLanguage('fr')
+})
+
+test('the first sound may take longer: Hermes can be downloading what makes it', async () => {
+  const r = await working()
+  r.tell({ type: 'done', id: 'turn-1', text: 'C’est écrit.' })
+  r.pass(85000)
+  assert.equal(r.turns.doing, 'saying')
+  r.said()
+  r.pass(400)
+  r.says('Ouvre Notes')
+  r.pass(700)
+  r.tell({ type: 'done', id: r.session.active, text: 'Notes est ouvert.' })
+  r.pass(20100)
+  assert.equal(r.session.snapshot().said, `Notes est ouvert. ${L('noSound')}`)
+  const never = await working()
+  never.tell({ type: 'done', id: 'turn-1', text: 'C’est écrit.' })
+  never.pass(90100)
+  assert.equal(never.session.snapshot().said, `C’est écrit. ${L('noSound')}`)
 })
 
 test('no microphone, no dictation, a headset taken off: in writing, and the microphone button tries again', async () => {

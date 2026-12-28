@@ -455,6 +455,26 @@ test('in turns: their words go to the conversation, its sound to the capsule, an
   assert.match(trace, /ENTENDU hear-1 : <17 car\.>/)
 })
 
+test('in turns, on Linux: the capsule takes the clicks when its microphone rests or choices are there; Escape cuts its voice', async t => {
+  const r = await launch(t, { platform: 'linux' })
+  r.brain.tell({ type: 'ready', model: 'm', engine: 'turns', tickets: true })
+  await r.link.ask('start', {})
+  r.brain.tell({ type: 'token', id: r.brain.sent.at(-1).id, ticket: { ok: true, engine: 'turns' } })
+  await settled()
+  r.pass(5)
+  assert.equal(r.capsule.ignored, true)
+  r.pass(7)
+  assert.deepEqual([(await r.state()).mic, r.capsule.ignored], [false, false])
+  r.electron.ipcMain.emit('ui:mic')
+  r.pass(1)
+  assert.deepEqual([(await r.state()).mic, r.capsule.ignored], [true, true])
+  await r.link.ask('say', { text: 'Ouvre le mont' })
+  r.brain.tell({ type: 'done', id: 'typed-1', text: 'Lequel ?', choices: [{ title: 'Mont Blanc' }, { title: 'Brasparts' }] })
+  assert.equal(r.capsule.ignored, false)
+  r.held.Escape()
+  assert.deepEqual([r.brain.sent.at(-1).type, (await r.state()).choices.length], ['hush', 2])
+})
+
 // ── The bubble at the top ───────────────────────────────────────────────────
 
 test('the bubble: at the top, never with the keyboard, and as tall as what it says', async t => {

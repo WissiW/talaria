@@ -147,7 +147,7 @@ class Session {
     this.sessionId = this.startedAt
     this.ui.show()
     this.voiceNote = ''
-    if (!quiet && this.hello) this.ui.chime()  // heard at once: the connection takes a second or two
+    if (!quiet && this.hello && this.mic) this.ui.chime()  // heard at once: the connection takes a second or two
     if (!this.brain.running()) this.brain.start()
     this.brain.send({ type: 'warm' })   // the connection to its model opens while the voice connects, as on the Mac
     if (quiet) {
@@ -259,7 +259,12 @@ class Session {
 
   /** In turns, nothing is to be connected: Hermes only says whether another voice was set since the brain started. */
   openTurns () {
-    const open = ticket => { if (this.voiceTrying && this.engine === 'turns' && !(ticket && this.moved(ticket.engine))) this.voice.start(this.mic) }
+    const open = ticket => {
+      if (!this.voiceTrying || this.engine !== 'turns' || (ticket && this.moved(ticket.engine))) return
+      if (ticket && 'accent' in ticket) this.about.accent = ticket.accent
+      this.voiceNote = (ticket && ticket.note) || ''
+      this.voice.start(this.mic)
+    }
     this.ticket('').then(open, () => open(null))
   }
 
@@ -267,7 +272,7 @@ class Session {
     if (this.phase === 'idle') return
     this.phase = 'live'
     this.mode = this.rest()
-    this.status = this.quiet ? '' : L('ready')
+    this.status = this.quiet ? '' : L(this.mode === 'muted' ? 'muted' : 'ready')
     this.doneAt = this.clock()
     this.watchForgotten()
     const words = this.waiting
@@ -346,8 +351,17 @@ class Session {
 
   fail (message) { this.stop(message) }
 
-  /** The capsule's stop button: an error that ended the session is closed; a running task is stopped, as Esc does;
-   * otherwise the session ends, as the shortcut does. */
+  /** In turns, when it only speaks: its voice is cut, and nothing else. */
+  quiets () {
+    if (this.speakingUntil !== Infinity || this.active) return false
+    this.voice.cut()
+    return true
+  }
+
+  pressEscape () { if (!this.quiets()) this.stopEverything() }
+
+  /** The capsule's stop button: an error that ended the session is closed; its voice is cut and a running task is stopped, as
+   * Esc does; otherwise the session ends, as the shortcut does. */
   pressStop () {
     if (this.phase === 'idle') {
       if (this.mode !== 'error') return
@@ -355,6 +369,8 @@ class Session {
       this.status = ''
       this.ui.hide()
       this.changed()
+    } else if (this.quiets()) {
+      // the session goes on
     } else if (this.active || this.agentRuns) {
       this.stopEverything()
     } else {
@@ -486,6 +502,7 @@ class Session {
     if (state === 'says') this.speakingUntil = Infinity
     else if (spoke) this.speakingUntil = this.clock()
     if (this.phase !== 'live') return
+    if (state === 'says' || spoke) this.ui.escape(state === 'says' || Boolean(this.active || this.choices.length))
     if (state === 'listens') this.doneAt = this.clock()
     this.status = this.active || this.hears ? L('working') : state === 'listens' ? L('ready') : this.rest() === 'muted' ? L('muted') : ''
     const turn = this.turnWatch = {}
@@ -985,7 +1002,7 @@ class Session {
         this.brainInfo = message
         this.agentRuns = false
         this.agentUntil = 0
-        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive', 'heard', 'heard_start', 'voices', 'rules', 'protected']
+        const keys = ['model', 'provider', 'engine', 'gemini_key', 'effort', 'journal', 'journal_one', 'color', 'approvals', 'drive', 'heard', 'heard_start', 'voices', 'accent', 'rules', 'protected']
         this.about = Object.fromEntries(keys.filter(k => k in message).map(k => [k, message[k]]))
         this.ui.overlay('color', { value: this.about.color || '' })
         if (this.pendingOffer) { this.offer(this.pendingOffer); this.pendingOffer = null }
@@ -1238,16 +1255,16 @@ class Session {
     const said = this.last('talaria', this.turn)
     const actions = this.items.filter(item => item.turn === this.turn && item.kind === 'action')
     const action = actions.findLast(item => item.started) || actions[0]
-    const cut = this.active ? this.cut : ''
+    const cut = this.active ? this.cut : '', mic = this.mic && !this.rests && !this.writing
     return {
-      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic: this.mic && !this.rests && !this.writing,
+      running: true, mode: this.mode, phase: this.phase, status: this.reconnecting ? L('reconnecting') : cut || this.status, mic,
       you: this.waiting || (you ? you.text : ''), said: said ? said.text : '', note: '', action: this.active && action ? action.text : '',
       model: 'gpt-live', turn: this.turn, confirm_seconds: 3, version: this.version, platform: process.platform, shortcut: this.shortcut, behind_shortcut: this.behindShortcut,
-      form: this.form(), writing: this.writing, quiet: this.quiet, busy: Boolean(this.active), agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
+      form: this.form(), writing: this.writing, quiet: this.quiet, busy: Boolean(this.active), speaks: this.speakingUntil === Infinity, agent: this.agentRuns, reconnecting: this.reconnecting, cut: Boolean(cut),
       problem: this.problem, hello: this.hello, keys: this.keys, behind_keys: this.behindKeys, shortcuts: this.shortcuts,
       items: this.items.slice(-120), brain: this.about, choosing: this.choosing, choice: this.choice, choice_error: this.choiceError, color_error: this.colorError,
       plan: this.plan.stages.map(s => ({ ...s })), why: this.plan.why, stage_names: L('stages'),
-      choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L('choiceHint'),
+      choices: this.choices.map(c => ({ ...c })), question: this.question, choices_cards: asCards(this.choices), choice_hint: L(mic ? 'choiceHint' : 'choiceClick'),
       ...(this.startedAt ? { started_at: this.startedAt } : {}),
       ...(this.countdown ? { countdown: this.shownCountdown() } : {})
     }

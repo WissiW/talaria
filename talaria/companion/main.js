@@ -177,7 +177,7 @@ function look () {
 function setEscape (on) {
   if (on === escapeOn) return
   escapeOn = on
-  if (on) globalShortcut.register('Escape', () => { if (behind.phase === 'drawn') behind.close(); else session.stopEverything() })
+  if (on) globalShortcut.register('Escape', () => { if (behind.phase === 'drawn') behind.close(); else session.pressEscape() })
   else globalShortcut.unregister('Escape')
 }
 
@@ -218,8 +218,8 @@ function start () {
       const listed = (state.choices && state.choices.length) || (state.plan && state.plan.length && !state.countdown)  // a countdown hides the plan
       fitCapsule(listed || (state.countdown && state.countdown.long) ? 480 : capsuleBounds().height)
       toCapsule('state', state)
-      // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something.
-      const asks = Boolean(state.countdown && state.countdown.ask) || session.waitsHere()
+      // On Linux the capsule is not told where the mouse is: it takes the clicks as long as it asks something, or its microphone rests.
+      const asks = Boolean(state.countdown && state.countdown.ask) || state.choices.length > 0 || session.rests || session.waitsHere()
       if (process.platform === 'linux' && asks !== asking) { asking = asks; capsule.setIgnoreMouseEvents(!asks, { forward: true }) }
       if (link) link.publish()
     },

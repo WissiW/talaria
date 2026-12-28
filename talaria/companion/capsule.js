@@ -27,10 +27,11 @@ const MIC_TITLES = {
   mute: { fr: 'Couper le micro', en: 'Turn the mic off', es: 'Apagar el micrófono', de: 'Mikrofon ausschalten' },
   unmute: { fr: 'Rouvrir le micro', en: 'Turn the mic on', es: 'Encender el micrófono', de: 'Mikrofon einschalten' }
 }
-// The stop button: closes an error, stops a running task first, then the session (as on the Mac).
+// The stop button: closes an error, stops a running task or the voice of « turn by turn » first, then the session (as on the Mac).
 const STOP_TITLES = {
   close: { fr: 'Fermer', en: 'Close', es: 'Cerrar', de: 'Schließen' },
   task: { fr: 'Arrêter la tâche (Échap)', en: 'Stop the task (Esc)', es: 'Detener la tarea (Esc)', de: 'Aufgabe stoppen (Esc)' },
+  voice: { fr: 'Couper la voix (Échap)', en: 'Stop the voice (Esc)', es: 'Cortar la voz (Esc)', de: 'Stimme stoppen (Esc)' },
   agent: { fr: 'Arrêter ton agent', en: 'Stop your agent', es: 'Detener a tu agente', de: 'Deinen Agenten stoppen' },
   session: { fr: 'Arrêter Talaria', en: 'Stop Talaria', es: 'Detener Talaria', de: 'Talaria beenden' }
 }
@@ -170,7 +171,7 @@ function render () {
   if (typing && state.phase === 'idle') setTyping(false)  // the field closes with its session
   placeField()
   pill.dataset.form = state.form || 'open'  // 'sphere': nothing left to read, the sphere alone until hovered
-  const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : state.agent ? 'agent' : 'session']
+  const stop = STOP_TITLES[state.mode === 'error' ? 'close' : state.busy ? 'task' : state.speaks ? 'voice' : state.agent ? 'agent' : 'session']
   closeButton.title = stop[lang] || stop.en
   closeButton.setAttribute('aria-label', closeButton.title)
   setMicLabel(state.mic === false)

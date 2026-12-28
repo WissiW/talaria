@@ -101,7 +101,7 @@ def test_without_a_key_for_the_voice_it_says_which_and_where_to_put_it(monkeypat
 
 def test_a_gemini_key_kept_since_the_app_learnt_the_voice_sends_it_there(monkeypatch):
     """The app opens GPT-Live, as this process said when it started, days ago on Windows and Linux."""
-    hermes, app = Hermes(monkeypatch), App()
+    hermes, app = Hermes(monkeypatch, keys={"VOICE_TOOLS_OPENAI_KEY": "sk-one"}), App()   # on the Nous account, or on that key without nous_voice.py
     assert app.told[0]["engine"] == "gpt-live"
     hermes.keys["TALARIA_GEMINI_API_KEY"] = "AIza-new"
     app.say(type="rtc", sdp=OFFER, rules=True)

@@ -2,6 +2,22 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.19.0 — 2026-12-28
+
+- A new voice, “Turn by turn”: you speak, Talaria answers aloud, then it listens again. It uses the voice set in Hermes, your Nous
+  subscription included, and needs no key for a live voice. It is what you get when no account or key opens a live one. If a live voice
+  works for you today, nothing changes; you can pick this one on Talaria's page. It is slower than a live voice, and nobody has tried it
+  with a real microphone on Windows or Linux yet: an issue is welcome.
+- **Windows and Linux, one thing to do once:** Hermes now decides by itself whether Talaria may use the mouse and the keyboard. Copy the
+  line shown on Talaria's page into Command Allowlist, in Hermes's settings. The capsule no longer asks this at each session.
+- **Gemini Live on a Mac, one thing to do once:** put your key in Hermes, under Settings → Plugins → Talaria. The one kept in Talaria's own
+  folder is no longer read. No restart is needed after you add a key.
+- A yes is for the exact text shown, whole and to the letter: if the message changes after the question, nothing is sent.
+- A command counts as yours only when it is word for word what you said; any other is shown for three seconds.
+- The app works for one Hermes profile, with its keys, its history and its agent. Its page moves it to another one.
+- Windows: a page is opened without the keys Hermes holds, as was already so on a Mac and on Linux.
+- Needs Hermes 1.0.8 or later.
+
 ## 0.18.5 — 2026-12-28
 
 - Windows and Linux: Talaria looks whether the window changed before it says "Done" after a click, Enter, Esc or a closed tab. When

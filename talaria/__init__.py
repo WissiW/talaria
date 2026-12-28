@@ -201,9 +201,9 @@ class Talaria:
             return {"action": "block", "message": NO_SCREEN}
         if tool_name == "talaria_do" and self.nobody_there():
             return {"action": "block", "message": NOBODY}
-        if tool_name == "talaria_do" and (task := " ".join(str((args if isinstance(args, dict) else {}).get("task") or "").split())):
-            # Hermes's own approval; its "always" is for that very errand.
-            return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.casefold().encode()).hexdigest()[:16],
+        if tool_name == "talaria_do" and (task := str((args if isinstance(args, dict) else {}).get("task") or "").strip()):
+            # Hermes's own approval; its "always" is for this exact text, the one errand.py hands over.
+            return {"action": "approve", "rule_key": "talaria:errand:" + hashlib.sha256(task.encode()).hexdigest(),
                     "message": tr(f"Talaria va faire ça sur ton écran : {task}", f"Talaria will do this on your screen: {task}",
                                   f"Talaria va a hacer esto en tu pantalla: {task}", f"Talaria macht das auf deinem Bildschirm: {task}")}
         if connector_policy.classify(tool_name):
@@ -220,7 +220,7 @@ class Talaria:
         state = self.tracker.get(key)
         if tool_name == "computer_use":
             verdict = conversation.check(args, state.screen, self.policy(), state.typed)
-            if verdict is not None and verdict.kind == "unread" and not whole:
+            if verdict is not None and verdict.kind in ("unread", "several") and not whole:
                 return None
         else:
             verdict = self.policy().check_browser(tool_name, args)
@@ -229,16 +229,20 @@ class Talaria:
         if verdict[0] == "approve":
             if not whole:   # nobody is in front of that agent to say yes: Hermes's own rules decide, as before
                 return None
-            return {"action": "approve", "message": verdict[1], "rule_key": self._confirm_key(args, state.screen, verdict)}
+            screen = state.screen
+            typed = state.typed if state.typed_in == (screen.app, screen.title) else ""
+            if tool_name == "computer_use" and verdict.about not in ("pay", "delete", "allow") and not typed and not conversation.writes(args):
+                return {"action": "approve", "rule_key": f"talaria:once:{uuid.uuid4().hex}",
+                        "message": verdict.message + " Talaria does not know what text may leave with it, so this yes is only for this once."}
+            return {"action": "approve", "message": verdict[1], "rule_key": self._confirm_key(args, screen, typed)}
         return {"action": "block", "message": verdict[1]}
 
     @staticmethod
-    def _confirm_key(args: dict[str, Any], screen: Any, asked: conversation.Asked) -> str:
-        """What a "Session" or "Always" answer is for: that button for a send, that very window for anything else,
-        so that it never covers another payment, deletion or access."""
-        what = conversation.key(screen.app, screen.title, screen, args, asked)
-        name = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", " ".join(what.split("\n")[:2])).encode("ascii", "ignore").decode().lower())
-        return f"talaria:{name.strip('-')[:40]}-{hashlib.sha256(what.encode()).hexdigest()[:16]}"
+    def _confirm_key(args: dict[str, Any], screen: Any, typed: str) -> str:
+        """What a "Session" or "Always" answer is for: this very call, on this very window, with this very text."""
+        what = json.dumps([screen.app, screen.title, screen.labels, args, typed], sort_keys=True, default=str)
+        name = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", screen.app).encode("ascii", "ignore").decode().lower())
+        return f"talaria:{name.strip('-')[:40]}-{hashlib.sha256(what.encode()).hexdigest()}"
 
     def post_tool_call(self, tool_name: str = "", args: Any = None, result: Any = None, task_id: str = "",
                        **kwargs: Any) -> None:
@@ -247,9 +251,10 @@ class Talaria:
         args = args if isinstance(args, dict) else {}
         state = self.tracker.get(session_key({"task_id": task_id, **kwargs}))
         if conversation.writes(args):
-            state.typed = True
+            state.typed += json.dumps(args, sort_keys=True, default=str)
+            state.typed_in = (state.screen.app, state.screen.title)
         elif state.typed and conversation.sends(args, state.screen) and conversation.done(result):
-            state.typed = False
+            state.typed = ""
         if args.get("action") == "capture" or args.get("capture_after"):
             self.tracker.record_capture(session_key({"task_id": task_id, **kwargs}), result,
                                         device=str(args.get("device") or ""))

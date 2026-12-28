@@ -893,6 +893,17 @@ def _match_word(label: str, word: str) -> bool:
 # Signs that show nothing, or show what follows the other way round.
 UNSEEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ue000-\uf8ff\ufe00-\ufe0f\ufeff\uffa0"
                     "\ufff0-\ufffb\U0001d173-\U0001d17a\U000e0000-\U000e0fff\U000f0000-\U0010ffff]")
+_DRAWN = "\u00a9\u00ae\u203c\u2049\u2100-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff"
+# Those, and what moves the cursor. Not the two that are part of the emoji they are in: without them, that is another drawing.
+_CODED_RE = re.compile(rf"(?<=[{_DRAWN}])\ufe0f|(?<=[0-9#*])\ufe0f(?=\u20e3)|(?<=[{_DRAWN}\ufe0f])\u200d(?=[{_DRAWN}])"
+                       rf"|([\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|{UNSEEN.pattern})")
+
+
+def exact(text: str) -> str:
+    """A text as a yes is asked for it: nothing folded nor cut, a sign that nobody sees told by its code."""
+    return _CODED_RE.sub(lambda sign: f"⟨U+{ord(sign[1]):04X}⟩" if sign[1] else sign[0], text.replace("\r\n", "\n"))
+
+
 # Apps where a line that ends is a command that runs.
 TERMINALS = (r"termina(?:l|tor)|konsole|xterm|rxvt|\bterm\b|iterm|\bwarp\b|kitty|alacritty|wezterm|ghostty|tilix|tilda|ptyxis|\bkgx\b"
              r"|gnome\.console|^console$|\bblack ?box\b|\bsakura\b|\bterminology\b|guake|yakuake|mintty|conemu|cmder|mobaxterm|termius|securecrt|putty|powershell|pwsh|conhost|openconsole|^git bash$|^command prompt$|^invite de commandes$|^eingabeaufforderung$|^s[ií]mbolo del sistema$"
@@ -942,7 +953,7 @@ RISKY: tuple[str, ...] = (
     # Downloaded, then run, however far behind.
     _GETS + r"[\s\S]*?(?:;|&&|\n)\s*(?:sudo\s+)?(?:chmod\s|(?:ba|z)?sh\s|python[\d.]*\s|node\s|open\s|start(?:-process)?\s|source\s|&\s|\.?[\\/]|\.\s|~|\S*/|[\w-]+\.(?:exe|bat|cmd|msi|ps1)\b)",
 )
-LONG_COMMAND = 20_000   # characters: more is not looked through, it is asked about
+LONG_COMMAND = 20_000   # characters: more is not looked through, and no question can show it whole
 # Fields that receive somebody, by their name once folded.
 RECEIVES = (r"^(?:envoyer |send |enviar |senden )?(?:a|to|an|para|cc|cci|ccn|cco|bcc|kopie|blindkopie)\s*[:(]?\s*$|^to recipients|destinat|\brecipients?\b|empfanger|\binvit|einlad"
             r"|\bguests?\b|\bshare\b|\bpartag|\bfreigeb|\bteilen\b|\bcompartir\b|\b(?:add|ajouter|anadir|agregar)\b.{0,12}\b(?:people|person|group|member|membre|miembro)"
@@ -1226,7 +1237,7 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
     the screen and on pages; ``asks``: the same without the user's own terminal and code editor, where a command is their
     work; ``line``: the pieces typed since the last Return; ``field``: what was typed before it in the same field; ``front``: the window in front when they asked;
     ``offered``: Talaria offered to hand it to their agent, and they said yes.
-    "from": "user", they said that text; "screen", it was read there and they did not say it; absent, the model wrote it.
+    "from": "user", that text stands as it is in what they said; "screen", it was read there and they did not say it; absent, the model wrote it.
     "to": e-mail addresses in it that they neither said nor have in their notes (``known``); "agent": they spoke of theirs.
     "asked": they asked for that very thing: a paste, Return, or their agent. "show": the address of a site they did not
     name, to be shown a few seconds unless "site" is the one in front; "carries": something read would leave with it."""
@@ -1239,8 +1250,7 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
             found["asked"] = True
         if _ADDRESS_RE.fullmatch(whole := (field + text).strip()):
             found.update(_shows(whole, False, said, seen, front, known))
-        signs = set(text.strip()) & set("\n;|&<>`$")
-        if _told(text, said) and signs <= set(said):
+        if text.strip() and re.search(rf"(?<!\w){re.escape(text.strip())}(?!\w)", said):   # to the letter: what the voice made of it is Talaria's
             return {**found, "from": "user"}
         asks, pieces = _plain(seen if asks is None else asks), list(line)
         return {**found, "from": "screen"} if any(_read("".join(pieces[i:]) + text, said, asks) for i in range(len(pieces) + 1)) else found

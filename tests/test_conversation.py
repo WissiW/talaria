@@ -99,7 +99,7 @@ def test_a_page_far_from_its_question_asks_nothing():
 @pytest.mark.parametrize("label", ["Reply", "Répondre", "Antworten", "Tweet", "Poster", "Comment", "Commenter", "Share", "Partager", "Teilen"])
 def test_what_sends_the_text_just_typed_asks(label):
     assert asks(seen(label), typed=True) in ("send", "publish")
-    assert asks(seen(label), {"action": "run_steps", "steps": [{"action": "type", "text": "Bonjour"}, CLICK]}) == ""
+    assert asks(seen(label), {"action": "run_steps", "steps": [{"action": "type", "text": "Bonjour"}, CLICK]}) in ("send", "publish")
 
 
 def test_opening_a_reply_asks_nothing():
@@ -119,6 +119,15 @@ def test_grouped_steps_are_judged_one_by_one():
     assert check(steps({"action": "scroll"}), seen("Payer", app="Google Chrome", title="PayPal"), POLICY).kind == "block"
     for odd in (None, "click", [None, "x"], [{}]):
         assert check({"action": "run_steps", "steps": odd}, screen, POLICY) is None
+
+
+def test_two_steps_that_ask_are_refused_and_done_one_at_a_time():
+    """One yes would be for both, and the second is not the one that was read."""
+    plugin, group = plugin_seeing(), {"action": "run_steps", "steps": [CLICK, {"action": "scroll"}, {"action": "click", "element": 2}]}
+    plugin.tracker.get("a").screen = seen("Payer 45 €", "Supprimer le compte")
+    said = plugin.pre_tool_call("computer_use", group, session_id="a")
+    assert said["action"] == "block" and "one at a time" in said["message"]
+    assert plugin.pre_tool_call("computer_use", {**group, "steps": group["steps"][:2]}, session_id="a")["action"] == "approve"
 
 
 def test_a_program_cannot_be_read_so_it_is_not_run_in_a_live_conversation():
@@ -167,7 +176,8 @@ def plugin_seeing(**settings):
 
 
 def key(plugin, screen, args=CLICK):
-    plugin.tracker.get("a").screen = screen
+    state = plugin.tracker.get("a")
+    state.screen, state.typed, state.typed_in = screen, "Bonjour", (screen.app, screen.title)
     return plugin.pre_tool_call("computer_use", dict(args), session_id="a")["rule_key"]
 
 
@@ -188,9 +198,35 @@ def test_an_always_on_an_icon_covers_neither_a_payment_nor_a_deletion():
         assert len({key(plugin, under(icon, name), at) for name in ("Envoyer", "Payer 1 900 €", "Supprimer le compte")}) == 3
 
 
-def test_an_always_on_a_send_is_for_that_button():
+def test_an_always_on_a_send_is_for_that_text_only():
+    plugin, state = plugin_seeing(), None
+
+    def send(text, screen=None, **more):
+        nonlocal state
+        state = plugin.tracker.get("a")
+        state.typed, state.screen = "", screen or seen("Envoyer", app="Mail", title="Paul")
+        if text:
+            plugin.post_tool_call("computer_use", {"action": "type", "text": text}, json.dumps({"ok": True}), session_id="a")
+        return plugin.pre_tool_call("computer_use", {**CLICK, **more}, session_id="a")
+    known = send("Bonjour")
+    assert known["rule_key"] == send("Bonjour")["rule_key"] and "only for this once" not in known["message"]
+    others = [send("bonjour"), send("Bonjour "), send("Bonjour", button="left"), send("Bonjour", seen("Envoyer", app="Mail", title="Marie")),
+              send("Bonjour", parse_capture(json.dumps({"app": "Mail", "window_title": "Paul", "elements": [{"index": 1, "role": "AXButton", "label": "Envoyer ", "bounds": [0, 100, 50, 20]}]})))]
+    assert len({known["rule_key"], *(other["rule_key"] for other in others)}) == 6
+
+
+def test_a_yes_to_a_text_nobody_knows_is_for_this_once():
+    """Written by the user, or typed in another window: nothing tells what leaves."""
     plugin = plugin_seeing()
-    assert key(plugin, seen("Envoyer", text("Bonjour"))) == key(plugin, seen("Envoyer", text("À demain")))
+    state = plugin.tracker.get("a")
+    for typed_in in (None, seen("Rechercher", app="Firefox")):
+        state.typed = ""
+        if typed_in:
+            state.screen = typed_in
+            plugin.post_tool_call("computer_use", {"action": "type", "text": "devis"}, json.dumps({"ok": True}), session_id="a")
+        state.screen = seen("Envoyer", app="Mail", title="Paul")
+        one, two = (plugin.pre_tool_call("computer_use", CLICK, session_id="a") for _ in range(2))
+        assert one["rule_key"] != two["rule_key"] and "only for this once" in one["message"]
 
 
 def test_what_was_typed_waits_until_a_click_has_sent_it():

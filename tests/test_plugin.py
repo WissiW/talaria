@@ -1,4 +1,5 @@
 """Talaria adds to Hermes and stays out of the way when it is off."""
+import hashlib
 import json
 import re
 import sys
@@ -11,6 +12,7 @@ import yaml
 import talaria
 from talaria import Talaria, mac_app
 from talaria.brain import spoken
+from talaria.errand import run_errand
 
 ROOT = Path(__file__).resolve().parent.parent / "talaria"
 CAPTURE = json.dumps({"app": "1Password", "elements": [{"index": 1, "label": "Copy"}]})
@@ -38,15 +40,26 @@ def test_the_hooks_it_takes_are_the_ones_it_declares():
     assert hooks == yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["provides_hooks"] and "pre_transcription" in hooks
 
 
-def test_an_errand_waits_for_hermes_s_own_approval_and_always_covers_that_one_only(monkeypatch):
+def test_an_errand_waits_for_hermes_s_own_approval_and_always_covers_that_very_text_only(monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "fr")
     plugin = Talaria(Ctx())
-    first = plugin.pre_tool_call("talaria_do", {"task": "Dans Mail, réponds à Paul : oui"}, session_id="a")
-    assert first["action"] == "approve" and first["message"] == "Talaria va faire ça sur ton écran : Dans Mail, réponds à Paul : oui"
-    keys = [plugin.pre_tool_call("talaria_do", {"task": task}, session_id=who)["rule_key"] for task, who in (
-        ("Dans Mail, réponds à Paul : oui", "b"), ("dans mail,  réponds à Paul : oui ", "a"), ("Dans Mail, réponds à Paul : non", "a"))]
-    assert first["rule_key"] == keys[0] == keys[1] != keys[2] and first["rule_key"].startswith("talaria:errand:")
+    task = "Dans Mail, réponds à Paul :\n  « Oui »"
+
+    def asked(text, who="a"):
+        return plugin.pre_tool_call("talaria_do", {"task": text}, session_id=who)
+    assert asked(task)["action"] == "approve" and asked(task)["message"] == f"Talaria va faire ça sur ton écran : {task}"
+    assert asked(task)["rule_key"] == asked(f" {task}\n", "b")["rule_key"] == "talaria:errand:" + hashlib.sha256(task.encode()).hexdigest()
+    for other in (task.lower(), task.replace("\n  ", " "), task.replace("Oui", "Non"), task.replace("Oui", "O\u200bui")):
+        assert asked(other)["rule_key"] != asked(task)["rule_key"] and asked(other)["message"].endswith(other)
     assert plugin.pre_tool_call("talaria_do", {"task": " "}) is None
+
+
+def test_the_errand_that_was_approved_is_the_one_that_leaves():
+    left, task = [], " Réponds à Paul :\n\n  « Oui  »\n"
+    ask = lambda request: left.append(request) or ({"ok": True, "id": "h-1"} if request["cmd"] == "errand" else {"ok": True, "done": True, "text": "Fait."})  # noqa: E731
+    run_errand(task, interrupted=lambda: False, ask=ask, sleep=lambda s: None, platform="darwin")
+    [sent] = [r["text"] for r in left if r["cmd"] == "errand"]
+    assert Talaria(Ctx()).pre_tool_call("talaria_do", {"task": task})["message"].endswith(sent)
 
 
 @pytest.mark.parametrize("language", ["fr", "en", "es", "de"])

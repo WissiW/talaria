@@ -692,7 +692,7 @@ final class Work {
 
     /// What it is to be handed is shown whole, and waits for a yes, also when they asked for their agent.
     private func askAgent(_ request: Request, _ order: String) {
-        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.") + "\n" + Judge.shown(order, marks: true)
+        let text = L("Je confie ça à ton agent ? Il peut se servir de tes comptes sans te redemander.") + "\n" + Judge.exact(order)
         Trace.log("DERRIÈRE \(request.id) : demande un oui pour l'agent")
         top.show(.init(id: request.id, line: .init(mode: .confirm, text: text, button: .answers(L("Oui"), L("Non"))), late: late(request.began), about: request.words, spot: request.spot) { [weak self] reply in
             guard reply == .yes, let self else { return true }

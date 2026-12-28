@@ -3555,7 +3555,7 @@ final class SessionController {
                 out.verdict = Judge.order(line).over(out.verdict)
                 return
             }
-            out.verdict = Judge.line(line, in: place, ran: lines.ran, alone: alone, free: free && !leaves, programAsks: {
+            out.verdict = Judge.line(line, in: place, alone: alone, free: free && !leaves, programAsks: {
                 var seen = self.elements.known()
                 seen.title = here.title
                 return !Consent.dialogAsks(seen).kind.isEmpty
@@ -3581,7 +3581,7 @@ final class SessionController {
                 return
             }
             let line = Lines.text(lines[app]) + text
-            let (verdict, after) = Judge.paste(text, on: lines[app], in: place, code: Judge.isCode(app), asked: mark.asked, opened: openedHere, ran: lines.ran, alone: alone, free: free)
+            let (verdict, after) = Judge.paste(text, on: lines[app], in: place, code: Judge.isCode(app), asked: mark.asked, opened: openedHere, alone: alone, free: free)
             (out.verdict, out.copied) = (verdict, text)
             next.put(app, after, agreed: verdict.shows ? line : nil)
         }
@@ -3599,9 +3599,9 @@ final class SessionController {
             }
             out.judged = true
             if runs { judge(before + piece) } else if first { judge(before) }
-            if first { next.end(app, ran: true) }
+            if first { next.end(app) }
             next.put(app, (first ? [] : before) + piece)
-            if submit || rows.count > 1 && place != .agent { next.end(app, submit ? "" : rows[rows.count - 1], ran: !code) }
+            if submit || rows.count > 1 && place != .agent { next.end(app, submit ? "" : rows[rows.count - 1]) }
         case "press_keys":
             let keys = (args["keys"] as? String) ?? "", ends = Judge.endsLine(combo) && !(place == .agent && combo.contains("shift"))
             if Actuator.pastes(keys) {
@@ -3611,11 +3611,11 @@ final class SessionController {
             } else if ends || place == .terminal && (Judge.mayRun(combo) || combo.count == 1 && lines.afterEscape(app) && Judge.mayRun("alt+" + combo)) {
                 let line = line() + declared
                 if !Lines.blank(line) { out.judged = true; judge(line) }
-                next.end(app, ran: true)
+                next.end(app)
                 if !ends { next.press(keys, in: app, place) }   // ⌃O brings the next command, ⌥A keeps this one
             } else if place == .agent, ["space", "shift+space"].contains(combo), ElementMap.kind(field.role) == "bouton", Consent.handsOver(field.name), !Lines.blank(lines[app]) {
                 judge(line())
-                next.end(app, ran: true)
+                next.end(app)
             } else {
                 next.press(keys, in: app, place)
             }
@@ -3627,11 +3627,11 @@ final class SessionController {
             if left, names.contains(where: Judge.pastes) {
                 paste(selection: names.contains(where: Judge.pastesSelection))
             } else if place == .editor {
-                next.end(app, ran: false)
+                next.end(app)
             } else if waits, place == .terminal && names.contains(where: Judge.runs) || place == .agent && (unnamed || (own ? ["bouton", "image", "contrôle", ""].contains(kind) && !names.contains { !Consent.handsOver($0) }
                                                                                                                      : safety.confirmWord(in: names.joined(separator: " ")) != nil || names.contains { !$0.isEmpty && Consent.nameless($0) })) {
                 judge(line() + declared)   // the button does what Return does
-                next.end(app, ran: true)
+                next.end(app)
             } else if place == .terminal, left, kind == "onglet" || ["", "menu", "bouton"].contains(kind) && names.contains(where: Judge.changesTab) {
                 next.elsewhere(app)
             }
@@ -3979,7 +3979,7 @@ final class SessionController {
                 (card, textStays) = ((now, to, place.addresses), !text.isEmpty)
                 let question = SafetyGuard.card(text, to: (args["to"] as? String) ?? "", title: place.title, app: app, field: place.field, addressed: to, publish: publish,
                                                 otherwise: publish || !plain ? said : nil)
-                (rails, named) = (.ask(question.question, control: "", kind: "send"), question.to)
+                (rails, named) = (.ask(question.question, control: question.control, kind: "send"), question.to)
             }
             // A yes repeats neither the message nor who gets it: « Oui, mardi » corrects them.
             about = "\(said) \(L("J'envoie le message"))"

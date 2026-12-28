@@ -2183,6 +2183,15 @@ test('the capsule puts yes and no beside the question, and only a real click on 
   assert.ok(el('confirm-yes').hidden && el('confirm-no').hidden && !el('confirm-hint').hidden, 'three seconds: as before')
 })
 
+test('the capsule shows what a yes is asked for to the letter', () => {
+  const control = 'cd x\n  rm -rf  « Compta » ; echo 10 000 ⟨U+202E⟩'
+  const { r } = asking({ read: false, extra: { control } })
+  const page = capsulePage()
+  page.give(r.session)
+  assert.ok(page.document.getElementById('confirm-text').textContent.endsWith(` — ${control}`))
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'capsule.css'), 'utf8'), /\.confirm span \{[^}]*white-space: pre-wrap/)
+})
+
 test('words typed in the capsule say which question was up when they were begun', () => {
   const r = rig()
   live(r)

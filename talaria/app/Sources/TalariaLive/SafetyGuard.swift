@@ -1161,8 +1161,8 @@ final class SafetyGuard {
         card(text, to: person, title: title, app: app, field: field, addressed: addressed, publish: publish, otherwise: otherwise).question
     }
 
-    /// The same, and that person when the question names them: a yes may too.
-    static func card(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = [], publish: Bool = false, otherwise: String? = nil) -> (question: String, to: String) {
+    /// The same, that person when the question names them: a yes may too, and the message whole when the question holds only its start.
+    static func card(_ text: String, to person: String, title: String, app: String, field: String, addressed: [String] = [], publish: Bool = false, otherwise: String? = nil) -> (question: String, to: String, control: String) {
         var place = title.replacingOccurrences(of: "\\s*[-–—|]\\s*\(NSRegularExpression.escapedPattern(for: app))$", with: "", options: .regularExpression)
         if fold(place) == fold(app) { place = "" }
         let to = short(person, 40)
@@ -1179,15 +1179,16 @@ final class SafetyGuard {
         // Short: the message must fit after it. But not without the name.
         if spot == field, box, spot.count > 24 { spot = spot.split(separator: " ").drop { own.contains(Snapper.normalize(String($0))) }.joined(separator: " ") }
         spot = short(spot, 24)
-        let what = short(text, 60)
+        // Some boxes hold a sign nobody sees after the text, or with none.
+        let (what, control) = Judge.whole(text.trimmingCharacters(in: .whitespacesAndNewlines.union(.init(charactersIn: "\u{200b}\u{feff}"))), 60) { short(text, 60) }
         if what.isEmpty {
-            if let otherwise { return (otherwise, "") }
-            if !who.isEmpty { return (L("Je n'arrive pas à lire le texte : je l'envoie à %@ ?", who), sure.isEmpty ? "" : to) }
-            return (spot.isEmpty ? L("Je ne vois ni le texte, ni à qui : j'envoie ?") : L("Je n'arrive pas à lire le texte : je l'envoie dans « %@ » ?", spot), "")
+            if let otherwise { return (otherwise, "", "") }
+            if !who.isEmpty { return (L("Je n'arrive pas à lire le texte : je l'envoie à %@ ?", who), sure.isEmpty ? "" : to, "") }
+            return (spot.isEmpty ? L("Je ne vois ni le texte, ni à qui : j'envoie ?") : L("Je n'arrive pas à lire le texte : je l'envoie dans « %@ » ?", spot), "", "")
         }
-        if publish { return (spot.isEmpty ? L("Je publie : « %@ » ?", what) : L("Je publie dans « %@ » : « %@ » ?", spot, what), "") }
-        if !who.isEmpty { return (L("J'envoie à %@ : « %@ » ?", who, what), sure.isEmpty ? "" : to) }
-        return (spot.isEmpty ? L("Je ne vois pas à qui : j'envoie « %@ » ?", what) : L("J'envoie dans « %@ » : « %@ » ?", spot, what), "")
+        if publish { return (spot.isEmpty ? L("Je publie : « %@ » ?", what) : L("Je publie dans « %@ » : « %@ » ?", spot, what), "", control) }
+        if !who.isEmpty { return (L("J'envoie à %@ : « %@ » ?", who, what), sure.isEmpty ? "" : to, control) }
+        return (spot.isEmpty ? L("Je ne vois pas à qui : j'envoie « %@ » ?", what) : L("J'envoie dans « %@ » : « %@ » ?", spot, what), "", control)
     }
 
     /// On one line, and at most that long: cut after a whole word, with « … », never inside a number (« 4 250 € »).

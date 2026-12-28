@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
-from test_marks import ORDER, Room, act, agent, call
+from test_marks import ORDER, Room, act, agent, call, handed
 from test_yes import Desk
 
 from talaria import brain, commands, live, schemas
@@ -221,7 +221,7 @@ def test_the_question_and_what_silence_means_in_the_other_languages(monkeypatch,
 @pytest.mark.parametrize("said", ["Demande à mon agent de ranger mes factures", "Agent, range mes factures", "Occupe-toi de mes factures"])
 def test_the_agent_never_starts_without_a_yes_even_when_they_asked_for_it(said):
     room = Room().ask((said, [agent(ORDER), "C'est parti."]))
-    assert room.questions == [f"Je confie ça à ton agent ? — {ORDER}"] and not room.waits and not room.agent
+    assert room.questions == [handed(said, ORDER)] and not room.waits and not room.agent
     room = Room(answer="yes").ask((said, [agent(ORDER), "C'est parti."]))
     assert len(room.agent) == 1 and len(room.questions) == 1 and room.says == ["C'est parti."]
 
@@ -288,7 +288,7 @@ def test_the_agent_starts_no_more_with_the_approvals_off(monkeypatch):
     room = Room()
     monkeypatch.setattr(commands, "approvals_mode", lambda: "off")
     room.ask(("Demande à mon agent de ranger mes factures", [agent(ORDER), "C'est parti."]))
-    assert room.questions == [f"Je confie ça à ton agent ? — {ORDER}"] and not room.agent
+    assert room.questions == [handed("Demande à mon agent de ranger mes factures", ORDER)] and not room.agent
 
 
 def test_their_agent_is_not_told_to_ask_before_talaria_does():

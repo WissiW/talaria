@@ -217,13 +217,13 @@ def test_no_order_leaves_before_their_yes_even_when_they_named_their_agent(monke
     app = App(monkeypatch, job, job)
     app.ask("Compare les trois devis")
     done = app.wait("done")
-    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and not app.handed
+    order = f"{brain.spoken('to_agent', said='Compare les trois devis', name='Comparer les trois devis')}\n\n{brain.spoken('behind')}"
+    assert done["needs"] == "agent" and done["order"] == order and not app.handed, "all that it receives, to the letter"
     app.ask("Compare les trois devis", "behind-2", agent=done["order"])   # their yes
-    assert app.wait("done", task_id="behind-2")["agent"] == "started" and len(app.handed) == 1 and len(app.asked) == 1
-    assert "Compare les trois devis" in app.handed[0]
+    assert app.wait("done", task_id="behind-2")["agent"] == "started" and app.handed == [order] and len(app.asked) == 1
     app.ask("Demande à mon agent de comparer les trois devis", "behind-3")
     done = app.wait("done", task_id="behind-3")
-    assert done["needs"] == "agent" and done["order"] == "Comparer les trois devis" and "asked" not in done and len(app.handed) == 1
+    assert done["needs"] == "agent" and "Comparer les trois devis" in done["order"] and "asked" not in done and len(app.handed) == 1
 
 
 READ = {
@@ -303,9 +303,11 @@ def test_after_a_look_a_site_they_name_or_that_a_search_gave_can_still_be_read(m
 
 
 def test_the_agent_is_told_that_the_screen_is_not_given_only_from_behind(monkeypatch):
-    app = App(monkeypatch, reply("", ("ask_agent", {"task": "Comparer"})))
-    app.ask("Demande à mon agent de comparer", agent="Comparer")
-    app.wait("done")
+    job = reply("", ("ask_agent", {"task": "Comparer"}))
+    app = App(monkeypatch, job, job)
+    app.ask("Demande à mon agent de comparer")
+    app.ask("Demande à mon agent de comparer", "behind-2", agent=app.wait("done")["order"])
+    app.wait("done", task_id="behind-2")
     app.say(type="task", id="front", text="Demande à mon agent de comparer", marks=True)
     order = app.wait("actions", task_id="front")["calls"][0]   # shown in front, and they said yes
     app.say(type="results", id="front", results=[{"call_id": order["call_id"], "result": {"ok": True}}])

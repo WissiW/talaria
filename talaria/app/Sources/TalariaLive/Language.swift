@@ -152,6 +152,9 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("failed", "fallido", "fehlgeschlagen"),
     "La voix ne passe pas sur ce réseau.":
         ("The voice cannot get through on this network.", "La voz no pasa por esta red.", "Die Stimme kommt in diesem Netz nicht durch."),
+    "Je n'ai pas pu parler : regarde les réglages de la voix dans Hermes. Mes réponses restent à l'écran.":
+        ("I could not speak: check the voice settings in Hermes. My answers stay on the screen.", "No he podido hablar: revisa los ajustes de voz en Hermes. Mis respuestas siguen en la pantalla.",
+         "Ich konnte nicht sprechen: Sieh in Hermes bei den Spracheinstellungen nach. Meine Antworten stehen weiter auf dem Bildschirm."),
     "En attendant, écris-moi ta demande.":
         ("Meanwhile, type your request.", "Mientras tanto, escríbeme lo que necesitas.", "Schreib mir so lange deine Anfrage."),
     "Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.":

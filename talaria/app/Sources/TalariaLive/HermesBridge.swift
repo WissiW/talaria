@@ -3,7 +3,7 @@ import Foundation
 /// Asks Hermes for a single-use Gemini Live token (`hermes talaria token`). The Gemini key stays in
 /// Hermes; the app only ever sees the short-lived token, with the session's tools locked inside it.
 struct LiveTicket {
-    let engine: String        // "gpt-live" (Hermes subscription) or "gemini"
+    let engine: String        // "gpt-live" (Hermes subscription), "turns" or "gemini"
     let token: String         // Gemini only
     let wsURL: String         // Gemini only
     let model: String
@@ -87,8 +87,8 @@ enum HermesBridge {
             return .failure(TalariaError((json["error"] as? String) ?? L("Hermes a refusé de démarrer Talaria Live.")))
         }
         let engine = (json["engine"] as? String) ?? "gemini"
-        if engine == "gpt-live" {
-            return .success(LiveTicket(engine: engine, token: "", wsURL: "", model: "gpt-live",
+        if ["gpt-live", "turns"].contains(engine) {
+            return .success(LiveTicket(engine: engine, token: "", wsURL: "", model: engine,
                                        guardLists: json["guard"] as? [String: Any], approvals: json["approvals"] as? String))
         }
         guard let token = json["token"] as? String, let ws = json["ws_url"] as? String else {

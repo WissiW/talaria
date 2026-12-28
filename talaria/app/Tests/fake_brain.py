@@ -30,6 +30,7 @@ Its answers say what it was told, so the test can check what reached the brain:
 - anything else: one action, then "Fait".
 With `--gestures`, it does the everyday gestures as the real one does, with the plugin's own code, on a volume that is not the Mac's;
 with `--openings` too, it understands what the Mac opens itself.
+With `--turns`, the voice is « turns »: what the app gives it to say comes back as a sound of two samples.
 """
 import base64
 import heapq
@@ -306,7 +307,7 @@ def finish(results):
                          "text": f"Fait : {text} | actions={states} | note={note} | mémoire={' / '.join(remembered)}"})
 
 
-ready = {"type": "ready", "model": "fake", "provider": "test", "engine": "gpt-live", "approvals": "off", "guard": {}, "fresh": True,
+ready = {"type": "ready", "model": "fake", "provider": "test", "engine": "turns" if "--turns" in sys.argv else "gpt-live", "approvals": "off", "guard": {}, "fresh": True,
          **({"gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds} if direct else {})}
 send(ready)
 for raw in sys.stdin:
@@ -327,6 +328,11 @@ for raw in sys.stdin:
         remembered.append(str(message.get("text")))
     elif kind == "more":
         plans[str(message.get("id"))] = plans.get(str(message.get("id")), "") + " " + str(message.get("text"))
+    elif kind == "token":
+        send({"type": "token", "id": message.get("id"), "ticket": {"ok": True, "engine": ready["engine"]}})
+    elif kind == "say":
+        send({"type": "sound", "id": message.get("id"), "rate": 24000, "pcm": "AAAAAA=="})
+        send({"type": "said", "id": message.get("id"), "ok": True})
     elif kind == "gesture":
         asked += 1
         if direct:

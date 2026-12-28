@@ -2,6 +2,15 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.18.5 — 2026-12-28
+
+- Windows and Linux: Talaria looks whether the window changed before it says "Done" after a click, Enter, Esc or a closed tab. When
+  nothing it can see moved, it checks the screen first, which takes a little longer. By @WissiW (#29).
+- Windows and Linux: what acts on the screen gets ready as soon as you open Talaria, and not at your first request any more: that start
+  took 2.8 seconds on a Windows 11 PC. By @WissiW (#30).
+- Talaria stops sooner when the same step does nothing twice in a row, and goes on as long as the screen moves. By @WissiW (#28).
+- Mac: when the app has to be built on your Mac, it builds with Xcode 16 again.
+
 ## 0.18.4 — 2026-12-28
 
 - Mac and Windows: "turn the sound down", "mute", "a bit more", "again" and "undo" are done at once, without waiting for the model.

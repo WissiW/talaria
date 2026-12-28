@@ -156,6 +156,14 @@ def test_a_sentence_is_written_down_beside_a_request_and_one_withdrawn_answers_n
     assert not [m for m in app.told if m.get("id") == "hear-1"]
 
 
+@pytest.mark.parametrize("words, text", (("OK.", "OK."), ("Okay", "Okay"), ("Thank you.", ""), ("Bye. Okay.", "")))
+def test_ok_may_answer_a_question_it_is_not_taken_for_silence(monkeypatch, tmp_path, words, text):
+    hears(monkeypatch, tmp_path, lambda path: words)
+    app = App(monkeypatch)
+    app.say(type="hear", id="hear-1", audio=VOICE, mime="audio/webm")
+    assert app.wait("heard")["text"] == text
+
+
 def test_without_hermes_s_tools_a_sentence_is_not_heard_and_it_is_said(monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "fr")
     app = Plain()
@@ -217,6 +225,40 @@ def test_the_app_and_the_brain_take_turns_a_question_then_a_send_and_its_spoken_
     sounds = [m["sound"] for m in talk.seen if m["shown"] == "sound"]
     assert [(s["id"], s["rate"], base64.b64decode(s["pcm"])) for s in sounds] == [
         (m["id"], 24000, piece) for m in sent if m["type"] == "say" for piece in (b"\x01\x02", b"\x03\x04")]
+
+
+# ── The language of its voice ────────────────────────────────────────────────
+def spoken_by(voice, provider="edge"):
+    return NS(settings=lambda: NS(synthesis_provider=provider, voice=voice, transcription_enabled=True))
+
+
+@pytest.mark.parametrize("lang, name", (("fr", "fr-FR-DeniseNeural"), ("es-MX", "es-ES-ElviraNeural"), ("de", "de-DE-KatjaNeural")))
+def test_an_english_voice_on_another_computer_is_told_with_one_to_put_there(talks, monkeypatch, lang, name):
+    """Hermes starts with it, whatever the computer: it would say French words the English way."""
+    Hermes(monkeypatch, source=None, nous=False)
+    media = spoken_by("en-US-AriaNeural")
+    app = talks(media)
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    app.say(type="token", id="1")
+    first = app.wait("token", task_id="1")["ticket"]
+    app.say(type="token", id="2")
+    second = app.wait("token", task_id="2")["ticket"]
+    assert name in first["accent"] and first["note"] == first["accent"] == second["accent"] and "note" not in second   # told once, and kept on the page
+    media.settings = spoken_by(name).settings   # put in Hermes since
+    app.say(type="token", id="3")
+    assert app.wait("token", task_id="3")["ticket"]["accent"] == ""
+
+
+@pytest.mark.parametrize("lang, media", (("en", spoken_by("en-GB-SoniaNeural")), ("fr", spoken_by("en-US-AvaMultilingualNeural")), ("it", spoken_by("en-US-AriaNeural")),
+                                         ("fr", spoken_by("marin", "openai")), ("fr", spoken_by(None)), ("fr", None)))
+def test_a_voice_that_suits_or_is_not_known_is_not_spoken_of(monkeypatch, lang, media):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    assert brain.accent(media) == ""
+
+
+def test_the_page_knows_it_before_the_first_call(monkeypatch, talks):
+    Hermes(monkeypatch, source=None, nous=False)
+    assert "fr-FR-DeniseNeural" in talks(spoken_by("en-US-AriaNeural")).wait("ready")["accent"]
 
 
 # ── The choice of it ─────────────────────────────────────────────────────────

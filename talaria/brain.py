@@ -112,7 +112,8 @@ What gets ready before it is needed:
                   has ended: the app then starts another
     app → brain   {"type": "token", "id", "resume"?}   (Windows, Linux) Gemini Live's single-use ticket, when "ready" said "tickets".
                   brain → app   {"type": "token", "id", "ticket"}: what `hermes talaria token` prints. It is never written down
-                  With "turns", on a Mac too: which voice it is by now, its "engine"
+                  With "turns", on a Mac too: which voice it is by now, its "engine"; "accent", as in "ready": what to tell of a voice of Hermes
+                  that is not in their language, "" for none; "note": the same, to show now, once
 
 « Turn by turn » ("engine": "turns"): they speak, then it answers, with what is set in Hermes to write down a voice and to speak
 (`ctx.media`). The app opens the microphone and plays the sound; its numbers N only go up. None of this waits behind a request:
@@ -1303,6 +1304,11 @@ SPOKEN: dict[str, dict[str, str]] = {
                       "en": "voice input is off in Hermes, turn it back on in its voice settings",
                       "es": "el dictado está desactivado en Hermes, vuelve a activarlo en sus ajustes de voz",
                       "de": "die Spracheingabe ist in Hermes ausgeschaltet, schalte sie in den Spracheinstellungen wieder ein"},
+    # Hermes speaks with an English voice until another is chosen. The names of its settings are those its app shows.
+    "accent": {"fr": "La voix de Hermes n'est pas française. Dans Hermes, Paramètres → Voix → Voix Edge, mets par exemple fr-FR-DeniseNeural.",
+               "en": "The voice of Hermes is not an English one. In Hermes, Settings → Voice → Edge Voice, put for example en-US-JennyNeural.",
+               "es": "La voz de Hermes no es española. En Hermes, Configuración → Voz → Voz de Edge, pon por ejemplo es-ES-ElviraNeural.",
+               "de": "Die Stimme von Hermes ist keine deutsche. Trag in Hermes unter Einstellungen → Sprache → Edge-Stimme zum Beispiel de-DE-KatjaNeural ein."},
     "window_gone": {"fr": "Je ne retrouve plus la fenêtre dont tu parlais.", "en": "I can't find the window you were talking about any more.",
                     "es": "Ya no encuentro la ventana de la que hablabas.", "de": "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."},
     # Asked where something is in their window, and no frame can show it.
@@ -2551,6 +2557,7 @@ def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dic
 _INVENTED = re.compile(r"(?:(?:thank you|thanks|bye|you|okay|ok|the end)[\s.,!]*)+|(?:thanks|thank you) for watching|subscribe to my channel|"
                        r"(?:like and|please) subscribe|sous-titres(?: réalisés par la communauté d'amara\.org)?|(?:www\.)?(?:amara|mooji)\.org|"
                        r"sottotitoli creati dalla comunità amara\.org|untertitel von stephanie geiges|продолжение следует|ご視聴ありがとうございました", re.I)
+_OK = re.compile(r"okay|ok", re.I)   # one of them, but also how many answer a question
 
 
 class Behind(Brain):
@@ -2583,8 +2590,9 @@ class Behind(Brain):
         except Exception:  # noqa: BLE001 - not known: it is not said
             return True
 
-    def _transcribed(self, task_id: str, audio: Any, send: Callable[[dict[str, Any]], None]) -> str:
-        """Their voice made into words by Hermes, and told to the app. "" ends the request: nothing was said, it failed, or it was stopped."""
+    def _transcribed(self, task_id: str, audio: Any, send: Callable[[dict[str, Any]], None], answers: bool = False) -> str:
+        """Their voice made into words by Hermes, and told to the app. "" ends the request: nothing was said, it failed, or it was stopped.
+        `answers`: they may be answering a question."""
         text: Optional[str] = None
         try:
             with tempfile.TemporaryDirectory(prefix="talaria-", ignore_cleanup_errors=True) as folder:
@@ -2606,7 +2614,8 @@ class Behind(Brain):
         if text is None:
             send({"type": "error", "id": task_id, "error": spoken("unheard" if self._dictates() else "dictation_off")})
             return ""
-        if _INVENTED.fullmatch(text.rstrip(".! ")):
+        said = text.rstrip(".! ")
+        if _INVENTED.fullmatch(said) and not (answers and _OK.fullmatch(said)):
             text = ""
         send({"type": "heard", "id": task_id, "text": text})
         return text
@@ -3843,6 +3852,19 @@ class Calls:
         self.send({"type": "rtc_closed", **live_rtc.nous_voice.close(release_id)})
 
 
+def accent(media: Any) -> str:
+    """What to tell them of a voice of Hermes that is not in the language of this computer. Only Edge's say theirs in their name: "" for the others."""
+    ours = (os.environ.get("TALARIA_LANG") or "")[:2].lower()
+    try:
+        now = media.settings()
+        provider, voice = now.synthesis_provider, now.voice or ""
+    except Exception:  # noqa: BLE001 - not known: it is not said
+        return ""
+    if provider != "edge" or ours not in SPOKEN["accent"] or re.match(rf"{ours}-|.*Multilingual|$", voice):
+        return ""
+    return spoken("accent")
+
+
 class Mouth:
     """« Turn by turn »: an answer said by Hermes (`ctx.media`), one at a time. Each has its thread: a slow voice holds nothing up."""
 
@@ -3992,7 +4014,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     keep=lambda text, show: tasks.put({"type": "remember", "gesture": True, "text": text, "outcome": show}))
 
     def ready(about: dict[str, Any], works: bool = False) -> None:
-        send({"type": "ready", **about, "guard": commands._guard(setting), "version": plugin_version(), "gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds, "names": gestures.known(),
+        send({"type": "ready", **about, **({"accent": accent(media)} if about["engine"] == "turns" else {}), "guard": commands._guard(setting), "version": plugin_version(), "gestures": [kind for kind in direct.kinds if kind != "open"], "opens": "open" in direct.kinds, "names": gestures.known(),
               "tickets": True, "journals": True, "fresh": born == _written() and time.time() - since < LIVES_S and not works, **({"drive": True} if driver is not None else {}), **({"behind": True} if behind is not None else {})})
     ready(about)
 
@@ -4131,8 +4153,10 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if behind is None:
             send({"type": "error", "id": name, "error": spoken("unheard")})
         else:
-            behind._transcribed(name, message.get("audio"), send)
+            behind._transcribed(name, message.get("audio"), send, answers=True)
         cancelled.discard(name)
+
+    accented = threading.Event()   # it was told
 
     def ticket_here(message: dict[str, Any]) -> None:
         """Gemini Live's single-use ticket (Windows, Linux), or which voice it is by now, from this running process: no Hermes to start for it."""
@@ -4140,6 +4164,11 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             ticket = commands.token_payload(setting, resume=str(message.get("resume") or ""), hands="brain")
         except Exception as exc:  # noqa: BLE001 - said by the app
             ticket = {"ok": False, "error": live_rtc._scrub(exc)}
+        if ticket.get("engine") == "turns":
+            ticket["accent"] = accent(media)
+            if ticket["accent"] and not accented.is_set():
+                accented.set()
+                ticket["note"] = ticket["accent"]
         send({"type": "token", "id": message.get("id"), "ticket": ticket})
     threading.Thread(target=reader, daemon=True).start()
 

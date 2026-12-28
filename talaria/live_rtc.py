@@ -135,11 +135,11 @@ _QUOTA = {
 # What else to do, by what ran out: the brain can run on any other model of the user's Hermes (a ChatGPT
 # subscription, an API key), the voice on Gemini Live (a Gemini key). Users asked why their own keys were not used.
 _INSTEAD = {
-    "fr": {"brain": "Ou choisis un autre modèle sur la page Talaria.", "voice": "Ou prends Gemini Live sur la page Talaria."},
-    "en": {"brain": "Or pick another model on the Talaria page.", "voice": "Or pick Gemini Live on the Talaria page."},
-    "es": {"brain": "O elige otro modelo en la página de Talaria.", "voice": "O elige Gemini Live en la página de Talaria."},
+    "fr": {"brain": "Ou choisis un autre modèle sur la page Talaria.", "voice": "Ou prends une autre voix sur la page Talaria."},
+    "en": {"brain": "Or pick another model on the Talaria page.", "voice": "Or pick another voice on the Talaria page."},
+    "es": {"brain": "O elige otro modelo en la página de Talaria.", "voice": "O elige otra voz en la página de Talaria."},
     "de": {"brain": "Oder wähle auf der Talaria-Seite ein anderes Modell.",
-           "voice": "Oder wähle auf der Talaria-Seite Gemini Live."},
+           "voice": "Oder wähle auf der Talaria-Seite eine andere Stimme."},
 }
 
 

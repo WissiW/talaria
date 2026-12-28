@@ -32,6 +32,7 @@ The rest of this page is about the fallback (4).
   a dialog, a new page), stop using indices: end the batch and look at its verification capture.
 - `verify` defaults to `som`. Use `ax` when you cannot see images, `none` only when the next call
   captures anyway.
+- One send, publication, payment or deletion at a time: a call that holds two of them is refused before anything is done.
 - Read `talaria_batch.stopped`:
   - `step_failed`: follow the step's `hint` (often re-capture, then retry by coordinate or foreground).
   - A send, publication, payment or deletion inside a batch goes to Hermes's own approval; if they

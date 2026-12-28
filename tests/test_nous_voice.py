@@ -11,7 +11,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from talaria import brain, commands, live_rtc
-from tests.hermes_voice import ANSWER, CHATGPT, KEY, NOUS, Hermes, MissingLiveCredential, VendorRefusal, VendorUnreachable
+from tests.hermes_voice import ANSWER, CHATGPT, KEY, NOUS, Hermes, MissingLiveCredential, VendorRefusal, VendorUnreachable, other_voice
 from tests.test_voice_accounts import LANGS, OFFER, ROOT, App, call
 
 pytest.importorskip("talaria.nous_voice")
@@ -115,7 +115,7 @@ def test_a_used_up_quota_is_said_with_its_hour(monkeypatch, lang):
     gauges = [{"id": "day", "scope": "account", "label": "Day", "used_bp": 10000, "resets_at_ms": int(tomorrow.timestamp() * 1000)}]
     hermes = Hermes(monkeypatch, opens=[VendorRefusal(402, '{"error": {"code": "usage_window_exhausted"}}')] * 2, gauges=gauges)
     said = call()
-    assert said["quota"] and "50" in said["error"] and "Gemini Live" in said["error"]
+    assert said["quota"] and "50" in said["error"] and other_voice(said["error"])
     assert hermes.portal == [("nous", "GET", "https://portal.nousresearch.com/api/oauth/account")]
     hermes.gauges = None   # Hermes refuses, or the page does not answer: the sentence stays, without the hour
     assert "Keep going on credits" in call()["error"]
@@ -130,7 +130,7 @@ def test_what_goes_wrong_on_nous_is_said_plainly(monkeypatch, lang):
     refused, later, unreachable = call(), call(), call()
     offline, voice, changed = call(online=False), call(), call()
     said = [m["error"] for m in (refused, later, unreachable, offline, voice, changed)]
-    assert "Nous" in said[0] and "Gemini Live" in said[0] and said[1] == said[2] and "Internet" in said[3]
+    assert "Nous" in said[0] and other_voice(said[0]) and said[1] == said[2] and "Internet" in said[3]
     assert "hermes config set voice.gpt_live.voice cedar" in said[4] and brain.spoken("hermes_changed") in said[5]
     assert len(set(said)) == 5
     for words in ("invalid_token", "overloaded", "nodename", "fable", "keyword"):
@@ -366,7 +366,7 @@ def test_an_account_refused_is_checked_not_tried_again(monkeypatch, status, body
     monkeypatch.setenv("TALARIA_LANG", lang)
     Hermes(monkeypatch, opens=[VendorRefusal(503, ""), VendorRefusal(status, body)])
     later, said = call()["error"].partition(":")[2], call()   # « try again in a moment »
-    assert later not in said["error"] and "Nous" in said["error"] and "Gemini Live" in said["error"] and "OpenAI" not in said["error"]
+    assert later not in said["error"] and "Nous" in said["error"] and other_voice(said["error"]) and "OpenAI" not in said["error"]
     assert body in said["detail"] and "_" not in said["error"]
 
 

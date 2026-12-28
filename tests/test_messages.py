@@ -10,7 +10,7 @@ from types import ModuleType, SimpleNamespace as NS
 import pytest
 
 from talaria import brain, live_rtc
-from tests.hermes_voice import Hermes, VendorUnreachable
+from tests.hermes_voice import Hermes, VendorUnreachable, other_voice
 
 LANGS = ("fr", "en", "es", "de")
 
@@ -224,7 +224,7 @@ def test_a_voice_account_refused_is_checked_not_tried_again(monkeypatch, status,
     monkeypatch.setenv("TALARIA_LANG", lang)
     Hermes(monkeypatch, keys=KEYS, posts=[(503, "")] + [(status, body)] * 2)
     later, said = voice(rtc_auth="api_key")["error"].partition(":")[2], voice(rtc_auth="api_key")   # « try again in a moment »
-    assert later not in said["error"] and "OpenAI" in said["error"] and "Gemini Live" in said["error"] and "Nous" not in said["error"]
+    assert later not in said["error"] and "OpenAI" in said["error"] and other_voice(said["error"]) and "Nous" not in said["error"]
     assert body in said["detail"] and "_" not in said["error"]
 
 

@@ -58,14 +58,14 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>TalariaLive</string>
   <key>CFBundleIconFile</key><string>Talaria</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.18.5</string>
+  <key>CFBundleShortVersionString</key><string>0.19.0</string>
   <key>CFBundleVersion</key><string>30</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>NSMicrophoneUsageDescription</key><string>Talaria Live listens to you to act on your Mac when you speak to it.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Talaria Live writes down what you say while you hold its shortcut. It is done on this Mac: your voice does not leave it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Talaria Live writes down what you say while you hold its shortcut, or when it is your turn to speak. It is done on this Mac: your voice does not leave it.</string>
   <key>NSAppleEventsUsageDescription</key><string>Talaria Live reads the address of the open page so it never acts on a bank or tax site.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Talaria Live sets up its voice connection (WebRTC) from your Mac.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Talaria reads your calendar when you ask it to.</string>
@@ -76,7 +76,7 @@ PLIST
 mkdir -p "$APP/Contents/Resources/fr.lproj"
 cat > "$APP/Contents/Resources/fr.lproj/InfoPlist.strings" <<'STRINGS'
 "NSMicrophoneUsageDescription" = "Talaria Live t'écoute pour agir sur ton Mac quand tu lui parles.";
-"NSSpeechRecognitionUsageDescription" = "Talaria Live écrit ce que tu dis pendant que tu tiens son raccourci. C'est fait sur ce Mac : ta voix n'en sort pas.";
+"NSSpeechRecognitionUsageDescription" = "Talaria Live écrit ce que tu dis pendant que tu tiens son raccourci, ou quand c'est ton tour de parler. C'est fait sur ce Mac : ta voix n'en sort pas.";
 "NSAppleEventsUsageDescription" = "Talaria Live lit l'adresse de la page ouverte pour ne jamais agir sur un site de banque ou d'impôts.";
 "NSLocalNetworkUsageDescription" = "Talaria Live établit sa connexion vocale (WebRTC) depuis ton Mac.";
 "NSCalendarsFullAccessUsageDescription" = "Talaria lit ton agenda quand tu le demandes.";
@@ -85,11 +85,11 @@ STRINGS
 mkdir -p "$APP/Contents/Resources/es.lproj" "$APP/Contents/Resources/de.lproj"
 cat > "$APP/Contents/Resources/es.lproj/InfoPlist.strings" <<'STRINGS'
 "NSCalendarsFullAccessUsageDescription" = "Talaria lee tu calendario cuando se lo pides.";
-"NSSpeechRecognitionUsageDescription" = "Talaria Live escribe lo que dices mientras mantienes su atajo. Se hace en este Mac: tu voz no sale de él.";
+"NSSpeechRecognitionUsageDescription" = "Talaria Live escribe lo que dices mientras mantienes su atajo, o cuando te toca hablar. Se hace en este Mac: tu voz no sale de él.";
 STRINGS
 cat > "$APP/Contents/Resources/de.lproj/InfoPlist.strings" <<'STRINGS'
 "NSCalendarsFullAccessUsageDescription" = "Talaria liest deinen Kalender, wenn du es darum bittest.";
-"NSSpeechRecognitionUsageDescription" = "Talaria Live schreibt auf, was du sagst, während du ihr Tastenkürzel hältst. Das geschieht auf diesem Mac: Deine Stimme verlässt ihn nicht.";
+"NSSpeechRecognitionUsageDescription" = "Talaria Live schreibt auf, was du sagst, während du ihr Tastenkürzel hältst oder wenn du an der Reihe bist. Das geschieht auf diesem Mac: Deine Stimme verlässt ihn nicht.";
 STRINGS
 
 # The hardened runtime: no other program can load its code in this one (DYLD_INSERT_LIBRARIES), and use what it was allowed. It

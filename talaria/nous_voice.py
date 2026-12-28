@@ -2,8 +2,8 @@
 
 Hermes offers plugins no way to its live voice on that account: this file calls `speech.voice`, Hermes's own code, and is the only
 one that does. To take it out, delete it and its tests (`tests/test_nous_voice.py`), and take `nous` and `auto` out of `rtc_auth` in
-plugin.yaml. Nothing else asks for it: the voice is then on an OpenAI or a Gemini key, and without one the app says which it
-needs and goes on in writing.
+plugin.yaml. Nothing else asks for it: the live voice is then on an OpenAI or a Gemini key, and without one Talaria speaks « turn
+by turn », with what is set in Hermes.
 
 Hermes opens the session itself (`create_live_session`), with the voice, the model and the persona of its own settings: Talaria's
 rules follow it, as the first messages of the session. It is billed by the second until closed, and only the process that opened

@@ -12,6 +12,13 @@ NOUS, CHATGPT, KEY = "Nous subscription", "ChatGPT subscription", "OpenAI API ke
 ANSWER = "v=0\r\nanswer\r\n"
 
 
+def other_voice(said: str) -> bool:
+    """Whether it ends on the way out: another voice, in the user's language."""
+    from talaria import live_rtc
+
+    return any(said.endswith(words["voice"]) for words in live_rtc._INSTEAD.values())
+
+
 class VendorRefusal(Exception):   # speech.voice.live_auth
     def __init__(self, status, detail):
         super().__init__(f"{status} {detail}")

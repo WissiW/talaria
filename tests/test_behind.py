@@ -838,7 +838,6 @@ def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: d
         opened.append(address)
         hands.windows = [{"window_id": 9, "app_name": "firefox", "title": "Page — Firefox"}, *hands.windows]
     app.driver.launch, app.driver.browser, app.driver.platform = opens, shows, platform
-    monkeypatch.setattr("os.startfile", shows, raising=False)
     return app, opened
 
 

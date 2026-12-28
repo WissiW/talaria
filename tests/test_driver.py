@@ -1156,14 +1156,12 @@ def test_an_address_no_browser_shows_is_not_said_open():
         assert seen is False and waited == pytest.approx(1.0)
 
 
-def test_a_settings_page_is_waited_for_the_same_way(monkeypatch):
-    import os
+def test_a_settings_page_is_waited_for_the_same_way():
     for coming, seen, most in (((0.3, (7, "SystemSettings.exe", "Paramètres")),), True, 0.41), ((), False, 1.01):
         desk = Desk(MAIL)
         desk.coming = list(coming)
         d = driver(desk)
-        desk.clock, d.platform, start = d.clock, "win32", d.clock()
-        monkeypatch.setattr(os, "startfile", desk.opened, raising=False)
+        desk.clock, d.platform, d.browser, start = d.clock, "win32", desk.opened, d.clock()
         out = d.run([{"call_id": "s", "name": "open_url", "args": {"url": "ms-settings:sound"}}], lambda: False)[0]["result"]
         assert out["seen"] is seen and d.clock() - start <= most
 

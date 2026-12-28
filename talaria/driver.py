@@ -24,7 +24,6 @@ import sys
 import threading
 import time
 import unicodedata
-import webbrowser
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile
@@ -759,14 +758,10 @@ def their_policy(setting: Callable[[str, Any], Any], platform: str = sys.platfor
     return replace(policy, programs=frozenset(programs), signed=frozenset(signed))
 
 
-def open_address(url: str, *, platform: str = sys.platform) -> None:
-    """In the user's browser. Python starts it with this whole environment: elsewhere than on Windows, where the system does,
-    from a process of its own."""
-    if platform == "win32":
-        webbrowser.open(url)
-        return
+def open_address(url: str) -> None:
+    """In the user's browser, or the system's settings: opened by a process of its own, for what starts then has none of Hermes's keys."""
     subprocess.Popen([sys.executable, "-I", "-m", "webbrowser", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, env=own_environment())
+                     stderr=subprocess.DEVNULL, env=own_environment(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def open_app(name: str, *, platform: str = sys.platform, run: Callable[..., Any] = subprocess.Popen,
@@ -2719,11 +2714,11 @@ class Driver:
                     self._open_site(_mark(args), cancelled)
             before, wait = front_windows(self.call), _mark(args).get("wait", PAGE_WAIT)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
-                if self.platform != "win32" or not hasattr(os, "startfile"):
+                if self.platform != "win32":
                     return {"ok": False, "error": "ms-settings: links open on Windows only."}
                 if (app := next((name for name in SETTINGS if self.policy.app_blocked(name, running=True)), "")):
                     return {"ok": False, "refused": True, "error": off_limits(app), "app": app}
-                os.startfile(url)  # noqa: S606 - a fixed scheme, checked above
+                self.browser(url)
                 return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, False, wait))}
             self.browser(url)
             return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, True, wait))}

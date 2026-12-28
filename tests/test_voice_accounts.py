@@ -101,7 +101,7 @@ def test_without_a_key_for_the_voice_it_says_which_and_where_to_put_it(monkeypat
 
 def test_a_gemini_key_kept_since_the_app_learnt_the_voice_sends_it_there(monkeypatch):
     """The app opens GPT-Live, as this process said when it started, days ago on Windows and Linux."""
-    hermes, app = Hermes(monkeypatch, source=None, nous=False), App()
+    hermes, app = Hermes(monkeypatch), App()
     assert app.told[0]["engine"] == "gpt-live"
     hermes.keys["TALARIA_GEMINI_API_KEY"] = "AIza-new"
     app.say(type="rtc", sdp=OFFER, rules=True)
@@ -130,13 +130,13 @@ def test_a_key_goes_only_to_its_own_address(monkeypatch, lang, section, keys, go
 class App:
     """The app's side of `hermes talaria brain`, in this process."""
 
-    def __init__(self, broken=False, complete=None):
+    def __init__(self, broken=False, complete=None, settings={}):
         self.lines, self.told, self.broken = queue.Queue(), [], broken
         self.over = threading.Event()
 
         def go():
             try:
-                brain.serve(lambda key, default: default, stdin=iter(self.lines.get, None), stdout=self, complete=complete)
+                brain.serve(lambda key, default: settings.get(key, default), stdin=iter(self.lines.get, None), stdout=self, complete=complete)
             except BrokenPipeError:
                 pass
             self.over.set()
@@ -187,7 +187,8 @@ def test_talaria_starts_without_the_voice_on_the_nous_account():
 def test_without_it_the_app_hears_which_key_gives_the_voice_and_the_brain_goes_on(monkeypatch, lang, where):
     monkeypatch.setenv("TALARIA_LANG", lang)
     monkeypatch.setattr(live_rtc, "nous_voice", None)
-    hermes, app = Hermes(monkeypatch), App(complete=lambda *a, **k: NS(content="Vingt heures.", tool_calls=[]))   # signed in to Nous all the same
+    hermes, app = Hermes(monkeypatch), App(complete=lambda *a, **k: NS(content="Vingt heures.", tool_calls=[]),
+                                             settings={"live_engine": "gpt-live"})   # signed in to Nous all the same
     app.say(type="rtc", sdp=OFFER, rules=True)
     app.until(app.answers)
     said = app.answers()[0]["error"]
@@ -211,7 +212,18 @@ def test_without_it_the_page_offers_the_voices_and_a_gemini_key_is_enough(monkey
     monkeypatch.setattr(live_rtc, "nous_voice", None)
     hermes = Hermes(monkeypatch)
     read = lambda key, default: default
-    now = commands.choices(read)
+    now = commands.choices(lambda key, default: "gpt-live" if key == "live_engine" else default)
     assert now["engine"] == "gpt-live" and "cedar" in now["voices"] and "marin" in now["voices"]
+    assert commands.choices(read)["engine"] == "turns"
     hermes.keys["GEMINI_API_KEY"] = "AIza-1"
     assert commands.choices(read)["engine"] == "gemini"
+
+
+def test_an_account_signed_out_since_the_app_learnt_the_voice_leaves_turn_by_turn(monkeypatch):
+    hermes, app = Hermes(monkeypatch), App()
+    hermes.nous = False
+    app.say(type="rtc", sdp=OFFER, rules=True)
+    app.until(app.answers)
+    assert app.answers() == [{"type": "rtc", "ok": False, "engine": "turns"}] and not hermes.asked
+    app.say(type="quit")
+    assert app.over.wait(5)

@@ -61,7 +61,8 @@ class App:
         self.driver = hands and Driver(hands, POLICY, platform="linux", browser=lambda url: None, launch=hands.opens, sleep=lambda s: None)
         threading.Thread(target=brain.serve, args=(setting,), daemon=True,
                          kwargs={"stdin": iter(self.lines.get, None), "stdout": self.out, "complete": complete, "dispatch": run,
-                                 "media": NS(transcribe=lambda path: self.media.transcribe(path), settings=lambda: self.media.settings()),
+                                 "media": NS(transcribe=lambda path: self.media.transcribe(path), settings=lambda: self.media.settings(),
+                                             stream_pcm=lambda *a: self.media.stream_pcm(*a), synthesize=lambda text: self.media.synthesize(text)),
                                  **({"drive": True, "driver": self.driver} if hands else {})}).start()
 
     def say(self, **message):

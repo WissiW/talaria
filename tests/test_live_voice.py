@@ -154,10 +154,15 @@ OURS, THEIRS = {"TALARIA_GEMINI_API_KEY": "AIza-1"}, {"GEMINI_API_KEY": "AIza-2"
 
 
 @pytest.mark.parametrize("keys, settings, voice", (
-    ({}, {}, "gpt-live"), (OURS, {}, "gemini"), (THEIRS, {}, "gemini"),
+    ({}, {}, "turns"), (OURS, {}, "gemini"), (THEIRS, {}, "gemini"), ({"TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"),
+    ({"OPENAI_API_KEY": "sk-1"}, {}, "turns"), ({"OPENAI_API_KEY": "sk-1"}, {"rtc_auth": "api_key"}, "gpt-live"),   # a key for Hermes's other work
     ({**OURS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"), ({**THEIRS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"),
     ({**THEIRS, "OPENAI_API_KEY": "sk-1"}, {}, "gemini"), ({**THEIRS, "OPENAI_API_KEY": "sk-1"}, {"rtc_auth": "api_key"}, "gpt-live"),
-    (OURS, {"live_engine": "gpt-live"}, "gpt-live"), ({}, {"live_engine": "gemini"}, "gemini")))
-def test_the_voice_nobody_chose_is_the_one_whose_key_is_there(monkeypatch, keys, settings, voice):
+    (OURS, {"live_engine": "gpt-live"}, "gpt-live"), ({}, {"live_engine": "gemini"}, "gemini"),
+    ({"TALARIA_OPENAI_API_KEY": "sk-1"}, {"live_engine": "turns"}, "turns")))
+@pytest.mark.parametrize("in_catalogue", (False, True))   # there, without nous_voice.py
+def test_the_voice_nobody_chose_is_the_one_whose_key_is_there(monkeypatch, keys, settings, voice, in_catalogue):
     Hermes(monkeypatch, source=None, nous=False, keys=keys)
+    if in_catalogue:
+        monkeypatch.setattr(live_rtc, "nous_voice", None)
     assert commands.engine(lambda key, default: settings.get(key, default)) == voice

@@ -162,6 +162,9 @@ const LOCALES = {
     voice: "Voice",
     voiceText: "The one that listens and answers. You hear a change at your next call.",
     voiceHermes: "With your Nous account, it is the one you chose in Hermes.",
+    turns: "Turn by turn",
+    voiceTurns: "While it speaks or works, it does not listen: stop it with its buttons. Your voice stays on this Mac. Its own is set in Hermes, and what it says goes through that service.",
+    voiceTurnsPc: "While it speaks or works, it does not listen: stop it with its buttons. Its voice and dictation are set in Hermes, and what you both say goes through those services.",
     voiceHeard: "The voice you hear",
     voiceKey: "First add your Gemini key in Hermes: Settings → Plugins → Talaria.",
     startValue: "starting value",
@@ -412,6 +415,9 @@ const LOCALES = {
     voice: "Voix",
     voiceText: "Celle qui t'écoute et te répond. Un changement s'entend au prochain appel.",
     voiceHermes: "Avec ton compte Nous, c'est celle que tu as choisie dans Hermes.",
+    turns: "Chacun son tour",
+    voiceTurns: "Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Ta voix reste sur ce Mac. La sienne se règle dans Hermes, et ce qu'elle dit passe par ce service.",
+    voiceTurnsPc: "Quand elle parle ou travaille, elle ne t'écoute pas : arrête-la avec ses boutons. Sa voix et la dictée se règlent dans Hermes, et ce que vous dites passe par ces services.",
     voiceHeard: "La voix que tu entends",
     voiceKey: "Ajoute d'abord ta clé Gemini dans Hermes : Paramètres → Plugins → Talaria.",
     startValue: "réglage de départ",
@@ -662,6 +668,9 @@ const LOCALES = {
     voice: "Voz",
     voiceText: "La que te escucha y te responde. El cambio se oye en la próxima llamada.",
     voiceHermes: "Con tu cuenta de Nous, es la que elegiste en Hermes.",
+    turns: "Por turnos",
+    voiceTurns: "Mientras habla o trabaja, no te escucha: párala con sus botones. Tu voz se queda en este Mac. La suya se elige en Hermes, y lo que dice pasa por ese servicio.",
+    voiceTurnsPc: "Mientras habla o trabaja, no te escucha: párala con sus botones. Su voz y el dictado se eligen en Hermes, y lo que decís pasa por esos servicios.",
     voiceHeard: "La voz que oyes",
     voiceKey: "Añade primero tu clave de Gemini en Hermes: Configuración → Plugins → Talaria.",
     startValue: "valor inicial",
@@ -912,6 +921,9 @@ const LOCALES = {
     voice: "Stimme",
     voiceText: "Sie hört dir zu und antwortet dir. Eine Änderung hörst du beim nächsten Aufruf.",
     voiceHermes: "Mit deinem Nous-Konto ist es die, die du in Hermes gewählt hast.",
+    turns: "Abwechselnd",
+    voiceTurns: "Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Deine Stimme bleibt auf diesem Mac. Ihre stellst du in Hermes ein, und was sie sagt, läuft über diesen Dienst.",
+    voiceTurnsPc: "Während sie spricht oder arbeitet, hört sie dir nicht zu: Halte sie mit ihren Knöpfen an. Ihre Stimme und das Diktat stellst du in Hermes ein, und was ihr sagt, läuft über diese Dienste.",
     voiceHeard: "Die Stimme, die du hörst",
     voiceKey: "Füge zuerst deinen Gemini-Schlüssel in Hermes hinzu: Einstellungen → Plugins → Talaria.",
     startValue: "Startwert",
@@ -1660,7 +1672,7 @@ function situation(state) {
     // The last session's error stays until the next one: another model chosen since, the Hermes quota no longer matters.
     if (!/hermes/i.test(state.status) || !/quota|cuota|kontingent/i.test(state.status)) return 'error'
     if (!alone(state) && (state.brain?.provider || 'nous') === 'nous') return 'quota'
-    if (state.brain?.engine !== 'gemini') return 'writes'
+    if (state.brain?.engine === 'gpt-live') return 'writes'
   }
   if (state.shortcut === null) return 'taken'
   return deaf(state) ? 'mic' : 'ready'
@@ -1737,7 +1749,7 @@ function Home({ state, t, models, onShortcut }) {
     case 'mic': return top(t('micTitle'), t('micText'), go(t('micButton'), microphone))
     case 'error': return top(t('quotaTitle'), state.status, talk)
     case 'quota': return top(t('quotaTitle'), state.status, jsx(Fragment, { children: models(true) }, 'models'),
-      state.brain?.engine === 'gemini' ? null : soft(t('quotaNote') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), 'note'),
+      state.brain?.engine === 'gpt-live' ? soft(t('quotaNote') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), 'note') : null,
       jsx('button', { type: 'button', className: 'tal-link', onClick: () => void start(), children: t('retry') }, 'retry'))
     case 'writes': return top(t('readyTitle'), t('writesText') + (state.brain?.gemini_key ? ' ' + t('quotaNoteVoice') : ''), talk)
     case 'taken': return top(t('readyTitle'), t(state.shortcuts?.length ? 'takenText' : 'takenAlone'), talk, deaf(state) ? jsx('button', { type: 'button', className: 'tal-link', onClick: microphone, children: t('micButton') }, 'mic') : null)
@@ -1888,7 +1900,7 @@ function Switch({ title, on, onClick }) {
   return jsx('button', { type: 'button', role: 'switch', className: 'tal-switch', 'aria-checked': on, 'aria-label': title, onClick })
 }
 
-const VOICES = [['gpt-live', 'GPT-Live'], ['gemini', 'Gemini Live']]
+const VOICES = [['turns'], ['gpt-live', 'GPT-Live'], ['gemini', 'Gemini Live']] // the first is a way to talk, not a name: t('turns')
 /** Hermes's words for the thinking effort, those the app takes. */
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 const COLOURS = [['theme', ''], ['blue', '#4d7cff'], ['violet', '#8b5cf6'], ['green', '#1fa971'], ['pink', '#e5508f']]
@@ -1947,9 +1959,11 @@ const capital = name => name.charAt(0).toUpperCase() + name.slice(1)
 function VoiceRow({ state, t }) {
   const { choose, error, busy } = useChoices(state, t)
   const { engine, gemini_key: key, heard, heard_start: first, voices } = state.brain
-  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (voices && !voices.length ? ' ' + t('voiceHermes') : ''), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
-    jsx(Pick, { name: t('voice'), label: VOICES.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
-      ...VOICES.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
+  const theirs = engine === 'turns' ? 'voiceTurns' : engine === 'gpt-live' && voices && !voices.length ? 'voiceHermes' : ''   // set in Hermes
+  const services = VOICES.map(([id, name]) => [id, name || t(id)])
+  return jsx(Row, { title: t('voice'), sub: t('voiceText') + (theirs && ' ' + t(theirs)), error: error('voice', 'heard'), children: jsxs('div', { className: 'tal-picks', children: [
+    jsx(Pick, { name: t('voice'), label: services.find(([id]) => id === engine)?.[1] || engine, busy, children: () => [
+      ...services.map(([id, name]) => jsx(Option, { on: engine === id, off: id === 'gemini' && !key, hint: id === 'gemini' && !key ? 'tal-nokey' : undefined, label: name, onPick: () => void choose('voice', id) }, id)),
       key ? null : jsx('p', { id: 'tal-nokey', children: t('voiceKey') }, 'nokey')
     ] }),
     voices?.length ? jsx(Pick, { name: t('voiceHeard'), label: capital(heard), busy, long: true, children: () =>

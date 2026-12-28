@@ -43,10 +43,10 @@ config_schema:
     description: "Optional. Talaria speaks with Gemini Live on this key (aistudio.google.com/apikey)."
   live_engine:
     type: str
-    choices: ["", gpt-live, gemini]
+    choices: ["", turns, gpt-live, gemini]
     default: ""
     label: "Talaria Live engine"
-    description: "Empty: the one whose key is above; else gpt-live, or gemini when a Gemini key is all Hermes has. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
+    description: "Empty: the one whose key is above; else gpt-live when an account can open it, gemini when a Gemini key is all Hermes has, turns without any. turns: you speak, then it answers, with the voice set in Hermes. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
   rtc_auth:
     type: str
     choices: ["", nous, api_key, auto]

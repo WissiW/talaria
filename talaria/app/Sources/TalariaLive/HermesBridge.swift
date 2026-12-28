@@ -11,6 +11,22 @@ struct LiveTicket {
     let approvals: String?    // Hermes's approval mode, as it is now
 }
 
+/// The profile of Hermes this app belongs to, noted by the install beside its settings (talaria/link.py). Read once, as it starts: it
+/// stays with the profile of its brain. Empty: nobody noted one, and it is everyone's.
+struct Origin {
+    let home: String, key: String, name: String, first: String
+    static var now = Origin(Settings.shared.folder)
+
+    init(_ folder: URL?) {
+        let file = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("origin.json")) }
+        let noted = file.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        (home, key, name, first) = (noted["home"] ?? "", noted["key"] ?? "", noted["name"] ?? "", noted["first"] ?? "")
+    }
+
+    /// What was kept under this profile's key. None: from before anything said whose it is, the first profile's.
+    func owns(_ profile: Any?) -> Bool { key.isEmpty || (profile as? String ?? (first.isEmpty ? key : first)) == key }
+}
+
 enum HermesBridge {
     static func hermesPath() -> String? {
         let configured = Settings.shared.data.hermesPath
@@ -22,18 +38,42 @@ enum HermesBridge {
         ]
         if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) { return found }
         // Last resort: the user's login shell knows their PATH.
-        let output = run("/bin/zsh", ["-lc", "command -v hermes"], timeout: 10)
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        shell.arguments = ["-lc", "command -v hermes"]
+        let output = run(shell, timeout: 10)
         let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
         return path.isEmpty ? nil : path
     }
 
-    static func ticket(resume: String?) -> Result<LiveTicket, Error> {
-        guard let hermes = hermesPath() else {
-            return .failure(TalariaError(L("Hermes introuvable. Indique son chemin dans les réglages de Talaria (hermesPath).")))
+    /// Every `hermes` this app starts: that of its own profile, by its name: without one, Hermes follows the profile last chosen with
+    /// `hermes profile use`.
+    static func hermes(_ arguments: [String]) throws -> Process {
+        guard let path = hermesPath() else {
+            throw TalariaError(L("Hermes introuvable. Indique son chemin dans les réglages de Talaria (hermesPath)."))
         }
+        let origin = Origin.now, process = Process()
+        let named = origin.name.range(of: #"^[a-z0-9][a-z0-9_-]{0,63}\z"#, options: .regularExpression) != nil
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = (named ? ["-p", origin.name] : []) + arguments
+        if !origin.home.isEmpty {
+            guard FileManager.default.fileExists(atPath: origin.home) else {
+                throw TalariaError(L("Le profil « %@ » de Hermes n'existe plus : rattache Talaria à un autre depuis sa page dans Hermes.", origin.name.isEmpty ? origin.home : origin.name))
+            }
+            process.environment = ProcessInfo.processInfo.environment.merging(["HERMES_HOME": origin.home]) { $1 }
+        }
+        return process
+    }
+
+    /// `hermes <arguments>`: its last JSON line, if it came.
+    static func answer(_ arguments: [String], timeout: TimeInterval, input: String? = nil) -> [String: Any]? {
+        (try? hermes(arguments)).flatMap { lastJSON(run($0, timeout: timeout, input: input)) }
+    }
+
+    static func ticket(resume: String?) -> Result<LiveTicket, Error> {
         var arguments = ["talaria", "token"]
         if let resume, !resume.isEmpty { arguments += ["--resume", resume] }
-        return read(run(hermes, arguments, timeout: 40))
+        do { return read(run(try hermes(arguments), timeout: 40)) } catch { return .failure(error) }
     }
 
     static func read(_ output: String) -> Result<LiveTicket, Error> {
@@ -65,11 +105,7 @@ enum HermesBridge {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    @discardableResult
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval, input: String? = nil) -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
+    private static func run(_ process: Process, timeout: TimeInterval, input: String? = nil) -> String {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -97,10 +133,7 @@ enum HermesBridge {
 
     /// Started, then on its own: nobody waits for it nor hears it, and it goes on when the app has quit.
     static func leave(_ arguments: [String]) {
-        guard let hermes = hermesPath() else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: hermes)
-        process.arguments = arguments
+        guard let process = try? hermes(arguments) else { return }
         (process.standardInput, process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, FileHandle.nullDevice)
         try? process.run()
     }

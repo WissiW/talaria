@@ -6,6 +6,7 @@ pass it the page's buttons, and pass its state back. Nothing is stored and nothi
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import os
 import platform
@@ -64,6 +65,7 @@ def closed_state() -> dict[str, Any]:
     return {"running": False, "supported": supported, "platform": sys.platform, "installed": installed() is not None,
             "installing": bool(task and not task.done()), "install_error": INSTALL["error"],
             "install_step": INSTALL["step"], "install_note": INSTALL["note"], **({"install_why": INSTALL["why"]} if INSTALL["why"] else {}),
+            **({"other_profile": its} if installed() and (its := link.other()) else {}),
             "mode": "idle", "phase": "idle", "items": [], **named_computer(), **opens_with(), **keys(), **updates(), **approvals()}
 
 
@@ -174,7 +176,7 @@ async def install() -> dict[str, Any]:
     task = INSTALL["task"]
     if task is None or task.done():
         INSTALL.update(error="", step="hermes", why="", note="")
-        INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, _build)
+        INSTALL["task"] = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, _build)   # the profile that asks, there too
     return {"ok": True, "state": closed_state()}
 
 
@@ -197,6 +199,7 @@ def _build() -> None:
     done = mac_app.install(APPS[0].parent, cli, support=link.support_dir("darwin"), env=companion.own_environment(),
                            on_get=lambda: INSTALL.update(step="get"))
     if done["ok"] or _built_here(cli, done):
+        link.attach()
         subprocess.run(["/usr/bin/open", "-g", str(APPS[0]), "--args", "--installed"], check=False, env=companion.own_environment())
 
 
@@ -248,15 +251,16 @@ async def update() -> dict[str, Any]:
         return {"ok": False, "error": "not_installed", "state": closed_state()}
     if UPDATE["task"] is None or UPDATE["task"].done():
         UPDATE["error"] = ""
-        UPDATE["task"] = asyncio.get_running_loop().run_in_executor(None, _update)
+        UPDATE["task"] = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, _update)
     return {"ok": True, "state": await state()}
 
 
 def _update() -> None:
     try:
         # --open: the page says it opens again, and it may have been closed when the button was pressed.
-        done = subprocess.run([steps.hermes(), "talaria", "app", "--open"], check=False, capture_output=True, stdin=subprocess.DEVNULL, text=True,
-                              encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        done = subprocess.run(companion.hermes_command(["talaria", "app", "--open"], steps.hermes()), check=False, capture_output=True,
+                              stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=companion.own_environment(),
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError as exc:
         UPDATE["error"] = str(exc)[:300]
         return
@@ -328,7 +332,9 @@ async def command(body: Command) -> dict[str, Any]:
     if body.cmd == "install":
         return await install()
     if body.cmd == "update":
-        return await update()
+        return await update()   # which also attaches the app to this profile
+    if link.other():
+        return {"ok": False, "error": "other_profile", "state": closed_state()}
     if body.cmd == "autostart":
         if body.which not in ("on", "off"):
             raise HTTPException(400, "on or off")

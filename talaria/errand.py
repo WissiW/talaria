@@ -55,6 +55,9 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         return json.dumps({"ok": False, "error": "task is empty: say what to do on the screen"})
     if platform != "darwin" and not platform.startswith("linux") and platform != "win32":
         return json.dumps({"ok": False, "error": "Talaria Live runs on macOS, Windows and Linux only; use computer_use here."})
+    if its := link.other():
+        return json.dumps({"ok": False, "error": f"Talaria Live belongs to another profile of Hermes, « {its} ». The user can attach it to this one "
+                                                  "from the Talaria page in Hermes. Use computer_use instead."})
     if ask({"cmd": "state"}) is None and not wake(ask, sleep):
         return json.dumps({"ok": False, "error": "The Talaria Live app is not running and could not be opened "
                                                   "(install it from the Talaria page in Hermes, or hermes talaria app --open). Use computer_use instead."})

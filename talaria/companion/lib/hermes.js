@@ -23,12 +23,19 @@ function hidden (hermes = '') {
   return { windowsHide: true, ...(/\.(cmd|bat)$/i.test(hermes) ? { shell: true } : {}) }
 }
 
+/** Every `hermes` this app starts: that of the profile it belongs to (link.js, readOrigin), by its name: without one, Hermes follows
+ *  the profile last chosen with `hermes profile use`. */
+function startHermes (hermes, args, { home, name }, stdio) {
+  const named = /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name || '') ? ['-p', name] : []
+  return spawn(hermes, [...named, ...args], { stdio, env: home ? { ...process.env, HERMES_HOME: home } : process.env, ...hidden(hermes) })
+}
+
 /** `hermes <args>`: its last JSON line, or null. */
-function run (hermes, args, { timeout = 40000, input = null } = {}) {
+function run (hermes, args, { timeout = 40000, input = null, origin = {} } = {}) {
   return new Promise(resolve => {
     let child
     try {
-      child = spawn(hermes, args, { stdio: ['pipe', 'pipe', 'ignore'], ...hidden(hermes) })
+      child = startHermes(hermes, args, origin, ['pipe', 'pipe', 'ignore'])
     } catch (e) { resolve(null); return }
     let out = ''
     const timer = setTimeout(() => { try { child.kill() } catch (e) {} }, timeout)
@@ -42,8 +49,9 @@ function run (hermes, args, { timeout = 40000, input = null } = {}) {
 
 /** `hermes talaria brain --drive`, JSON lines both ways. */
 class Brain {
-  constructor (hermes, { onMessage, onExit, log = () => {} }) {
+  constructor (hermes, { onMessage, onExit, log = () => {}, origin = {} }) {
     this.hermes = hermes
+    this.origin = origin
     this.onMessage = onMessage
     this.onExit = onExit
     this.log = log
@@ -62,11 +70,16 @@ class Brain {
     const refused = reason => setImmediate(() => this.onExit(reason))
     let child
     try {
-      const [file, ...args] = Array.isArray(this.hermes) ? this.hermes : [this.hermes, 'talaria', 'brain', '--drive']
-      // A launcher that moved: run by the shell, it would only end with code 1.
-      if (/\.(cmd|bat)$/i.test(file) && path.isAbsolute(file) && !fs.existsSync(file)) { refused(L('noHermes')); return }
-      const env = Array.isArray(this.hermes) ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env
-      child = spawn(file, args, { stdio: ['pipe', 'pipe', 'pipe'], env, ...hidden(file) })
+      const { home, name } = this.origin
+      if (home && !fs.existsSync(home)) { refused(L('noProfile', name || home)); return }
+      const stdio = ['pipe', 'pipe', 'pipe']
+      if (Array.isArray(this.hermes)) {   // the tests' own
+        child = spawn(this.hermes[0], this.hermes.slice(1), { stdio, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, ...hidden() })
+      } else {
+        // A launcher that moved: run by the shell, it would only end with code 1.
+        if (/\.(cmd|bat)$/i.test(this.hermes) && path.isAbsolute(this.hermes) && !fs.existsSync(this.hermes)) { refused(L('noHermes')); return }
+        child = startHermes(this.hermes, ['talaria', 'brain', '--drive'], this.origin, stdio)
+      }
     } catch (e) {
       refused(L('brainError', String(e.message || e)))
       return
@@ -122,15 +135,21 @@ class Brain {
   }
 }
 
-/** Sessions kept on this computer, the same files as the Mac app (Talaria/history/<id>.json). */
+/** Sessions kept on this computer, the same files as the Mac app (Talaria/history/<id>.json): those of the app's profile only. */
 class History {
-  constructor (folder) { this.folder = folder }
+  constructor (folder, origin = {}) { this.folder = folder; this.origin = origin }
+
+  /** This session is the app's profile's. One that names none is from before they did: the first profile's. */
+  owns (session) {
+    const { key, first } = this.origin
+    return !key || (session.profile || first || key) === key
+  }
 
   save (session) {
     if (!/^\d{1,20}$/.test(session.id)) return
     fs.mkdirSync(this.folder, { recursive: true })
     const file = path.join(this.folder, session.id + '.json')
-    fs.writeFileSync(file + '.tmp', JSON.stringify(session), { mode: 0o600 })
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ ...session, profile: this.origin.key }), { mode: 0o600 })
     fs.renameSync(file + '.tmp', file)
     const names = fs.readdirSync(this.folder).filter(n => /^\d+\.json$/.test(n)).sort()
     for (const name of names.slice(0, Math.max(0, names.length - 200))) {
@@ -144,6 +163,7 @@ class History {
     return names.slice(0, 200).map(name => {
       try {
         const session = JSON.parse(fs.readFileSync(path.join(this.folder, name), 'utf8'))
+        if (!this.owns(session)) return null
         const first = (session.items || []).find(i => i.kind === 'you')
         return { id: session.id, at: session.at, ended_at: session.ended_at, title: first ? first.text.slice(0, 80) : '',
           requests: (session.items || []).filter(i => i.kind === 'you').length }
@@ -153,14 +173,20 @@ class History {
 
   read (id) {
     if (!/^\d{1,20}$/.test(String(id))) return null
-    try { return JSON.parse(fs.readFileSync(path.join(this.folder, id + '.json'), 'utf8')) } catch (e) { return null }
+    try {
+      const session = JSON.parse(fs.readFileSync(path.join(this.folder, id + '.json'), 'utf8'))
+      return this.owns(session) ? session : null
+    } catch (e) { return null }
   }
 
   /** A session, or 'all', and the trace: it holds what was written, of every session. */
   forget (id) {
     if (id !== 'all' && !/^\d{1,20}$/.test(String(id))) return
+    const mine = name => {
+      try { return this.owns(JSON.parse(fs.readFileSync(path.join(this.folder, name.split('.')[0] + '.json'), 'utf8'))) } catch (e) { return true }
+    }
     let names = []
-    try { names = fs.readdirSync(this.folder).filter(n => /^\d+\./.test(n) && (id === 'all' || n.startsWith(id + '.'))) } catch (e) {}
+    try { names = fs.readdirSync(this.folder).filter(n => /^\d+\./.test(n) && (id === 'all' || n.startsWith(id + '.')) && mine(n)) } catch (e) {}
     for (const file of [...names, '../trace.log', '../trace.log.1']) {
       try { fs.unlinkSync(path.join(this.folder, file)) } catch (e) {}
     }

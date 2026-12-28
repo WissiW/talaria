@@ -2,6 +2,7 @@ import Foundation
 
 /// Past conversations, one small file each in ~/Library/Application Support/Talaria/history: what was said and what
 /// was done. On this computer only, readable by its user only. What Talaria types is never in it (its length only).
+/// Each says whose profile of Hermes it is: another profile's is neither shown nor erased.
 /// Used on the main thread.
 enum History {
     /// Self-tests leave no conversation behind.
@@ -17,7 +18,7 @@ enum History {
     static func save(id: Int, ended: Date, voice: String, brain: String, items: [[String: Any]]) {
         guard enabled, items.contains(where: { $0["kind"] as? String == "you" }), let file = file(String(id)) else { return }
         let session: [String: Any] = ["id": String(id), "at": id, "ended_at": Int(ended.timeIntervalSince1970 * 1000),
-                                      "voice": voice, "brain": brain, "items": items]
+                                      "voice": voice, "brain": brain, "items": items].merging(Origin.now.key.isEmpty ? [:] : ["profile": Origin.now.key]) { $1 }
         guard let data = try? JSONSerialization.data(withJSONObject: session) else { return }
         let manager = FileManager.default
         try? manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -34,7 +35,8 @@ enum History {
             .sorted { (Int($0) ?? 0) > (Int($1) ?? 0) }
     }
 
-    static func read(_ id: String) -> [String: Any]? {
+    static func read(_ id: String) -> [String: Any]? { session(id).flatMap { Origin.now.owns($0["profile"]) ? $0 : nil } }
+    private static func session(_ id: String) -> [String: Any]? {
         guard let file = file(id), let data = try? Data(contentsOf: file) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
@@ -58,7 +60,8 @@ enum History {
     static func erase(_ which: String) {
         guard which == "all" || file(which) != nil else { return }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        where which == "all" ? name.first?.isNumber == true : name.hasPrefix(which + ".") {
+        where (which == "all" ? name.first?.isNumber == true : name.hasPrefix(which + "."))
+            && session(String(name.prefix { $0.isNumber })).map({ Origin.now.owns($0["profile"]) }) != false {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
         Trace.erase()
@@ -79,9 +82,7 @@ enum Journal {
     /// What the brain made of it, nil without one that can; the same from a Hermes of its own; and one that goes on when the app has
     /// quit. The self-test puts its own.
     static var brain: (String) -> [String: Any]? = { _ in nil }
-    static var hermes: (String) -> [String: Any]? = { id in
-        HermesBridge.hermesPath().flatMap { HermesBridge.lastJSON(HermesBridge.run($0, ["talaria", "journal", id], timeout: 30)) }
-    }
+    static var hermes: (String) -> [String: Any]? = { HermesBridge.answer(["talaria", "journal", $0], timeout: 30) }
     static var leave: (String) -> Void = { HermesBridge.leave(["talaria", "journal", $0]) }
 
     static func write(_ id: String) {

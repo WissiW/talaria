@@ -23,12 +23,19 @@ function supportDir (platform = process.platform, env = process.env) {
   return path.join(env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Talaria')
 }
 
+/** The profile of Hermes this app belongs to, noted by the install ({ home, key, name, first }, see talaria/link.py). Read once, as
+ *  the app starts: it stays with the profile of its brain. */
+function readOrigin (folder = supportDir()) {
+  try { return JSON.parse(fs.readFileSync(path.join(folder, 'origin.json'), 'utf8')) } catch (e) { return {} }
+}
+
 class Link {
-  constructor (handle, { folder = path.join(supportDir(), 'link'), platform = process.platform, log = () => {} } = {}) {
+  constructor (handle, { folder = path.join(supportDir(), 'link'), platform = process.platform, log = () => {}, origin = {} } = {}) {
     this.handle = handle      // (command, request) -> answer (object, or a Promise of one)
     this.folder = folder
     this.platform = platform
     this.log = log
+    this.origin = origin
     this.watchers = new Set()
     this.last = ''
     this.server = null
@@ -78,6 +85,13 @@ class Link {
         try { request = JSON.parse(line) } catch (e) { socket.destroy(); return }
         if (!request || typeof request.cmd !== 'string') { socket.destroy(); return }
         if (this.platform === 'win32' && !safeEqual(String(request.token || ''), this.token)) { socket.destroy(); return }
+        if (this.origin.key && request.profile !== this.origin.key && request.cmd !== 'quit') {
+          // Another profile of Hermes: it may only know whether the app is in use, and close it, to attach it to itself.
+          if (request.cmd === 'watch') { socket.destroy(); return }
+          const { phase, busy } = this.state()
+          socket.write(JSON.stringify({ ok: false, error: 'other_profile', busy: phase !== 'idle' || Boolean(busy) }) + '\n')
+          continue
+        }
         if (request.cmd === 'watch') {
           this.watchers.add(socket)
           socket.write(JSON.stringify(this.state()) + '\n')
@@ -106,4 +120,4 @@ function safeEqual (a, b) {
   return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y)
 }
 
-module.exports = { Link, supportDir, windowsPath }
+module.exports = { Link, readOrigin, supportDir, windowsPath }

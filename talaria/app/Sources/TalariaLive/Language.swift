@@ -246,6 +246,8 @@ private let words: [String: (en: String, es: String, de: String)] = [
         ("GPT-Live refused the session.", "GPT-Live rechazó la sesión.", "GPT-Live hat die Sitzung abgelehnt."),
     "Hermes introuvable. Indique son chemin dans les réglages de Talaria (hermesPath).":
         ("Hermes not found. Set its path in Talaria's settings (hermesPath).", "No se encuentra Hermes. Indica su ruta en los ajustes de Talaria (hermesPath).", "Hermes nicht gefunden. Gib den Pfad in Talarias Einstellungen an (hermesPath)."),
+    "Le profil « %@ » de Hermes n'existe plus : rattache Talaria à un autre depuis sa page dans Hermes.":
+        ("Hermes's “%@” profile no longer exists: attach Talaria to another one from its page in Hermes.", "El perfil «%@» de Hermes ya no existe: vincula Talaria a otro desde su página en Hermes.", "Das Hermes-Profil „%@“ gibt es nicht mehr: Verbinde Talaria über seine Seite in Hermes mit einem anderen."),
     "Hermes introuvable.":
         ("Hermes not found.", "No se encuentra Hermes.", "Hermes nicht gefunden."),
     "Hermes n'a pas répondu à « hermes talaria token ». Le plugin Talaria est-il activé ?":

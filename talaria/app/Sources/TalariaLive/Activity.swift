@@ -100,15 +100,18 @@ final class Activity: ObservableObject {
     private var sayingTurn = 0
     /// What drives the Mac, as Hermes's brain announced it, and a choice being applied (the Hermes page).
     /// Kept from one launch to the next: at start-up there is no brain yet to say it. Not Hermes's approvals, a safety
-    /// setting that may have changed since: the page shows none until they are known.
+    /// setting that may have changed since: the page shows none until they are known. Nor what another profile of Hermes had.
     var brain: [String: Any] = kept() {
         willSet { objectWillChange.send() }
         didSet {
-            Kept["brain"] = (try? JSONSerialization.data(withJSONObject: brain)).flatMap { String(data: $0, encoding: .utf8) }
+            Kept["brain"] = (try? JSONSerialization.data(withJSONObject: brain.merging(["profile": Origin.now.key]) { $1 })).flatMap { String(data: $0, encoding: .utf8) }
             if brain["color"] as? String != oldValue["color"] as? String { onColor?() }
         }
     }
-    static func kept() -> [String: Any] { (HermesBridge.lastJSON(Kept["brain"] ?? "") ?? [:]).filter { $0.key != "approvals" } }
+    static func kept() -> [String: Any] {
+        guard let said = HermesBridge.lastJSON(Kept["brain"] ?? ""), Origin.now.owns(said["profile"]) else { return [:] }
+        return said.filter { !["approvals", "profile"].contains($0.key) }
+    }
     /// Another colour: what is already drawn on the screen takes it.
     var onColor: (() -> Void)?
     @Published var choosing = false

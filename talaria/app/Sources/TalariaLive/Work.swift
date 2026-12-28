@@ -548,7 +548,9 @@ final class Work {
         if brain === self.brain {
             self.brain = nil
             outbox = []
-            var lost = [now].compactMap { $0 } + starting.values + beside.values.map(\.request)
+            var lost: [Request] = Array(starting.values)   // one step at a time: Xcode 16 cannot type the whole sum
+            if let now { lost.insert(now, at: 0) }
+            lost += beside.values.map(\.request)
             if lost.isEmpty, top.isHeld { lost = [Request(id: "\(Work.mark)held", words: "", spot: nil, began: clock())] }  // they were speaking
             top.drop()
             (starting, beside) = ([:], [:])

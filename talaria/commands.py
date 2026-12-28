@@ -107,7 +107,7 @@ def setup_cli(subparser: Any) -> None:
     token.add_argument("--hands", default="app", choices=["app", "brain"],
                        help="brain: the voice hands each task to Talaria's brain (Windows and Linux)")
     pick = sub.add_parser("choose", help="Keep Talaria's voice or model (asked by its page in Hermes, JSON)")
-    pick.add_argument("--voice", default="", help="gpt-live ou gemini")
+    pick.add_argument("--voice", default="", help="turns, gpt-live ou gemini")
     pick.add_argument("--provider", default="", help="Hermes provider of the model that looks at the screen")
     pick.add_argument("--model", default="", help="That model")
     pick.add_argument("--effort", default="", help="Reasoning effort, in Hermes's words: minimal, low, medium, high, or default")
@@ -136,21 +136,22 @@ def _guard(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
             "goes": safety._GOES, "little": sorted(safety.little_words()), "owners": sorted(safety._OWNERS), "shared_hosts": sorted(safety._SHARED_HOSTS), "known_as": safety._KNOWN_AS}
 
 
-ENGINES = ("gpt-live", "gemini")
+ENGINES = ("turns", "gpt-live", "gemini")
 
 
 def engine(setting: Callable[[str, Any], Any]) -> str:
-    """Not chosen: the one Talaria was given a key for. A Gemini key Hermes has for other work counts only when nothing opens GPT-Live."""
+    """Not chosen: the one Talaria was given a key for. A Gemini key Hermes has for other work counts only when nothing opens GPT-Live.
+    With neither, `turns`: « turn by turn », on what hears and speaks in Hermes (`ctx.media`)."""
     value = str(setting("live_engine", "") or "").strip().lower()
     if value in ENGINES:
         return value
     name = live.resolve_api_key()[1]
-    if not name or live.key(live_rtc.OWN_KEY)[0]:
+    if live.key(live_rtc.OWN_KEY)[0] or name != live.OWN_KEY and live_rtc.can_open(setting):
         return "gpt-live"
-    return "gemini" if name == live.OWN_KEY or not live_rtc.can_open(setting) else "gpt-live"
+    return "gemini" if name else "turns"
 
 
-# Where each service keeps the voice one hears, the one it starts with, and those it has.
+# Where each service keeps the voice one hears, the one it starts with, and those it has. With `turns`, it is Hermes's.
 HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE, live_rtc.VOICES), "gemini": ("live_voice", live.DEFAULT_VOICE, live.VOICES)}
 
 
@@ -182,9 +183,10 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start. ``heard``: the voice of the
     service in use; ``heard_start``: the one it starts with; no ``voices``: it is chosen in Hermes. ``protected``: the sites and apps the person added."""
     service = engine(setting)
-    key, start, _ = HEARD[service]
-    heard = str(setting(key, start) or start)
-    return {"heard": heard, "heard_start": start, "voices": voices(service) if service == "gemini" or live_rtc.own_voice(setting) else [],
+    key, start, _ = HEARD.get(service, ("", "", ()))
+    heard = str(setting(key, start) or start) if key else ""
+    ours = service == "gemini" or service == "gpt-live" and live_rtc.own_voice(setting)
+    return {"heard": heard, "heard_start": start, "voices": voices(service) if ours else [],
             "rules": str(setting("live_instructions", "") or "").strip(), "protected": protected(setting),
             "engine": service, "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
@@ -253,6 +255,9 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
         return {"ok": True, **choices(lambda key, default: chosen[key] if key in chosen else setting(key, default))}
     if heard:
         service = engine(setting)
+        if service == "turns":
+            return {"ok": False, "error": tr("Avec « Chacun son tour », la voix se règle dans Hermes.", "With “Turn by turn”, the voice is set in Hermes.",
+                                             "Con «Por turnos», la voz se elige en Hermes.", "Mit „Abwechselnd“ stellst du die Stimme in Hermes ein.")}
         key = HEARD[service][0]
         if service == "gpt-live" and not live_rtc.own_voice(setting):
             return {"ok": False, "error": live_rtc.nous_voice.chosen_in_hermes()}
@@ -331,11 +336,17 @@ def choice(message: dict[str, Any]) -> dict[str, Any]:
 
 def token_payload(setting: Callable[[str, Any], Any], *, resume: str = "", hands: str = "app",
                   mint: Optional[Callable[..., dict[str, Any]]] = None) -> dict[str, Any]:
-    """What the Mac app asks first. On GPT-Live (the default, paid by the Hermes subscription): which engine,
-    and the rails' lists; the session itself is opened by the brain. On Gemini: the single-use
-    token too. The rails' lists come from the plugin so the app and the plugin share one source of truth."""
-    if engine(setting) == "gpt-live":
-        return {"ok": True, "engine": "gpt-live", "guard": _guard(setting), "approvals": approvals_mode()}
+    """What the Mac app asks first. On GPT-Live and « turn by turn »: which engine, and the rails' lists; the
+    session itself is opened by the brain. On Gemini: the single-use token too. The rails' lists come from
+    the plugin so the app and the plugin share one source of truth. ``error`` with ``ok``: for a Mac app from
+    before « turn by turn » alone, which takes it for Gemini, finds no token and shows that."""
+    service = engine(setting)
+    if service != "gemini":
+        old_app = tr("Pour cette voix, il faut la nouvelle app Talaria : lance « hermes talaria app » pour la mettre à jour.",
+                     "This voice needs the new Talaria app: run “hermes talaria app” to update it.",
+                     "Esta voz necesita la nueva app de Talaria: ejecuta «hermes talaria app» para actualizarla.",
+                     "Diese Stimme braucht die neue Talaria-App: Führe „hermes talaria app“ aus, um sie zu aktualisieren.")
+        return {"ok": True, "engine": service, **({"error": old_app} if service == "turns" else {}), "guard": _guard(setting), "approvals": approvals_mode()}
     mint = mint or live.mint_token
     result = mint(model=str(setting("live_model", live.DEFAULT_MODEL) or live.DEFAULT_MODEL),
                   voice=str(setting("live_voice", live.DEFAULT_VOICE) or live.DEFAULT_VOICE),

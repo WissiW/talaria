@@ -98,7 +98,7 @@ It also opens the GPT-Live voice session for the app, so a session starts withou
     app → brain   {"type": "rtc", "sdp", "rules"}   brain → app   {"type": "rtc", "ok", "sdp", "release_id"?, "instructions"?…}
                   "instructions": Talaria's rules, for the app to send first thing once the session has started; "rules": this
                   app does so, and says `rtc_close`. One that does not say so gets no session on the Nous account.
-                  Not "ok", with "engine": "gemini": the voice is that one by now
+                  Not "ok", with "engine": "gemini" or "turns": the voice is that one by now
     app → brain   {"type": "rtc_close"}        the voice is over; brain → app   {"type": "rtc_closed", "ok", "outcome"…}
 A session with a "release_id" is billed by the second until closed, and only this process can close it: it also does when it
 ends, on "quit" or without its app, and when another session takes its place.
@@ -112,6 +112,18 @@ What gets ready before it is needed:
                   has ended: the app then starts another
     app → brain   {"type": "token", "id", "resume"?}   (Windows, Linux) Gemini Live's single-use ticket, when "ready" said "tickets".
                   brain → app   {"type": "token", "id", "ticket"}: what `hermes talaria token` prints. It is never written down
+                  With "turns", on a Mac too: which voice it is by now, its "engine"
+
+« Turn by turn » ("engine": "turns"): they speak, then it answers, with what is set in Hermes to write down a voice and to speak
+(`ctx.media`). The app opens the microphone and plays the sound; its numbers N only go up. None of this waits behind a request:
+    app → brain   {"type": "hear", "id": "hear-N", "audio", "mime"}   (Windows, Linux) a sentence is over: its sound, in base64 (audio/webm)
+                  brain → app   {"type": "heard", "id", "text"}, "" when nothing was said, or {"type": "error", "id", "error"}; nothing after a "cancel"
+    app → brain   {"type": "say", "id": "say-N", "text"}   an answer to say, one at a time: the next one takes its place
+                  brain → app   {"type": "sound", "id", "rate", "pcm"}   a piece, in order: base64 of 16-bit signed little-endian samples, mono
+                                {"type": "sound", "id", "file"}   or a whole file, in base64, several when it is long
+                                {"type": "said", "id", "ok", "detail"?}   all has left, and may still be playing. "ok": there was a sound;
+                                "detail": why not, for a log alone
+    app → brain   {"type": "hush"}   cut: no "sound" nor "said" any more for what was being said
 """
 
 from __future__ import annotations
@@ -3831,6 +3843,61 @@ class Calls:
         self.send({"type": "rtc_closed", **live_rtc.nous_voice.close(release_id)})
 
 
+class Mouth:
+    """« Turn by turn »: an answer said by Hermes (`ctx.media`), one at a time. Each has its thread: a slow voice holds nothing up."""
+
+    def __init__(self, media: Any, send: Callable[[dict[str, Any]], None]):
+        self.media, self.send = media, send
+        self.lock = threading.Lock()
+        self.turn = 0   # the text being said: nothing leaves any more for one before it
+
+    def hush(self) -> int:
+        with self.lock:
+            self.turn += 1
+            return self.turn
+
+    def say(self, name: str, text: str) -> None:
+        threading.Thread(target=self._say, args=(name, text, self.hush()), daemon=True).start()
+
+    def _tell(self, turn: int, message: dict[str, Any]) -> bool:
+        with self.lock:
+            if turn != self.turn:
+                return False
+            self.send(message)
+            return True
+
+    def _say(self, name: str, text: str, turn: int) -> None:
+        sounded, half, failed = False, b"", {}
+
+        def sound(**piece: Any) -> bool:
+            nonlocal sounded
+            told = self._tell(turn, {"type": "sound", "id": name, **piece})
+            sounded = sounded or told
+            return told
+
+        def receive(piece: bytes, rate: int) -> bool:
+            nonlocal half
+            piece = half + piece
+            whole = len(piece) - len(piece) % 2
+            half = piece[whole:]   # half a sample: the rest comes with the next piece
+            return sound(rate=rate, pcm=base64.b64encode(piece[:whole]).decode()) if whole else turn == self.turn
+        try:
+            text = safety.cover(text)
+            self.media.stream_pcm(text, receive)
+            if not sounded and turn == self.turn:   # that service only writes files
+                paths = [Path(path) for path in self.media.synthesize(text).paths]
+                try:
+                    for path in paths:
+                        if not sound(file=base64.b64encode(path.read_bytes()).decode()):
+                            break
+                finally:
+                    for path in paths:
+                        path.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001 - told below: the answer is on their screen
+            failed = {"detail": live_rtc._scrub(exc)}
+        self._tell(turn, {"type": "said", "id": name, "ok": sounded, **failed})
+
+
 def nobody_to_ask() -> None:
     """Hermes then turns down what it would ask, at once. Its question would go out on the app's own channel, where it takes a line of JSON for an answer."""
     for name in ("HERMES_INTERACTIVE", "HERMES_EXEC_ASK", "HERMES_GATEWAY_SESSION"):
@@ -3930,6 +3997,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
     ready(about)
 
     calls.send = send
+    mouth = Mouth(media, send)
     leaving = threading.Event()   # the app said quit: closing the voice may take a while, and nothing else goes on meanwhile
 
     snaps: "queue.Queue[Optional[dict[str, Any]]]" = queue.Queue()
@@ -3981,6 +4049,12 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
                 if callable(getattr(driver, "warm", None)):
                     threading.Thread(target=driver.warm, daemon=True).start()
+            elif kind == "hear":
+                threading.Thread(target=hear_here, args=(message,), daemon=True).start()
+            elif kind == "say":
+                mouth.say(str(message.get("id") or ""), str(message.get("text") or ""))
+            elif kind == "hush":
+                mouth.hush()
             elif kind == "token":
                 threading.Thread(target=ticket_here, args=(message,), daemon=True).start()
             elif kind == "guard":
@@ -4051,8 +4125,17 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         from . import journal  # noqa: PLC0415 - opens Hermes's storage, only when asked
         send({"type": "journal", "ref": message.get("ref"), **journal.keep(str(message.get("session") or ""), setting)})
 
+    def hear_here(message: dict[str, Any]) -> None:
+        """« Turn by turn », on Windows and Linux: what they said, written down beside the request under way."""
+        name = str(message.get("id") or "")
+        if behind is None:
+            send({"type": "error", "id": name, "error": spoken("unheard")})
+        else:
+            behind._transcribed(name, message.get("audio"), send)
+        cancelled.discard(name)
+
     def ticket_here(message: dict[str, Any]) -> None:
-        """Gemini Live's single-use ticket, from this running process: no Hermes to start for it (Windows, Linux)."""
+        """Gemini Live's single-use ticket (Windows, Linux), or which voice it is by now, from this running process: no Hermes to start for it."""
         try:
             ticket = commands.token_payload(setting, resume=str(message.get("resume") or ""), hands="brain")
         except Exception as exc:  # noqa: BLE001 - said by the app

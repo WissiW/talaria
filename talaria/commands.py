@@ -140,26 +140,24 @@ ENGINES = ("gpt-live", "gemini")
 
 
 def engine(setting: Callable[[str, Any], Any]) -> str:
-    # Not chosen: Gemini Live (one model that hears, sees and acts) when Talaria has its own key, else GPT-Live.
-    default = "gemini" if live.own_api_key() else "gpt-live"
-    value = str(setting("live_engine", "") or default).strip().lower()
-    return value if value in ENGINES else default
+    """Not chosen: the one Talaria was given a key for. A Gemini key Hermes has for other work counts only when nothing opens GPT-Live."""
+    value = str(setting("live_engine", "") or "").strip().lower()
+    if value in ENGINES:
+        return value
+    name = live.resolve_api_key()[1]
+    if not name or live.key(live_rtc.OWN_KEY)[0]:
+        return "gpt-live"
+    return "gemini" if name == live.OWN_KEY or not live_rtc.can_open(setting) else "gpt-live"
 
 
-# Where each service keeps the voice one hears, and the one it starts with.
-HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE), "gemini": ("live_voice", live.DEFAULT_VOICE)}
+# Where each service keeps the voice one hears, the one it starts with, and those it has.
+HEARD = {"gpt-live": ("rtc_voice", live_rtc.DEFAULT_VOICE, live_rtc.VOICES), "gemini": ("live_voice", live.DEFAULT_VOICE, live.VOICES)}
 
 
-def voices(service: str, heard: str) -> list[str]:
-    """The service's voices in Hermes's own list, the starting one first; the present one alone when Hermes does not say."""
-    try:
-        if service == "gemini":
-            from speech.voice.gemini_live import GEMINI_LIVE_VOICES as names  # noqa: PLC0415
-        else:
-            from speech.voice.live import GPT_LIVE_VOICES as names  # noqa: PLC0415
-    except Exception:
-        return [heard]
-    return sorted(names, key=lambda name: name != HEARD[service][1])
+def voices(service: str) -> list[str]:
+    """The service's voices, the starting one first."""
+    _, start, names = HEARD[service]
+    return sorted(names, key=lambda name: name != start)
 
 
 # What the person added to the rails, by kind; ours are never among them.
@@ -184,9 +182,9 @@ def choices(setting: Callable[[str, Any], Any]) -> dict[str, Any]:
     """What Talaria runs on, for its page in Hermes. ``gemini_key``: the Gemini voice can start. ``heard``: the voice of the
     service in use; ``heard_start``: the one it starts with; no ``voices``: it is chosen in Hermes. ``protected``: the sites and apps the person added."""
     service = engine(setting)
-    key, start = HEARD[service]
+    key, start, _ = HEARD[service]
     heard = str(setting(key, start) or start)
-    return {"heard": heard, "heard_start": start, "voices": voices(service, heard) if service == "gemini" or live_rtc.own_voice(setting) else [],
+    return {"heard": heard, "heard_start": start, "voices": voices(service) if service == "gemini" or live_rtc.own_voice(setting) else [],
             "rules": str(setting("live_instructions", "") or "").strip(), "protected": protected(setting),
             "engine": service, "model": str(setting("brain_model", brain.DEFAULT_MODEL) or brain.DEFAULT_MODEL),
             "provider": str(setting("brain_provider", brain.DEFAULT_PROVIDER) or brain.DEFAULT_PROVIDER),
@@ -257,11 +255,8 @@ def choose(setting: Callable[[str, Any], Any], save: Optional[Callable[[str, Any
         service = engine(setting)
         key = HEARD[service][0]
         if service == "gpt-live" and not live_rtc.own_voice(setting):
-            return {"ok": False, "error": tr("Avec ton compte Nous, la voix est celle que tu as choisie dans Hermes.",
-                                             "With your Nous account, the voice is the one you chose in Hermes.",
-                                             "Con tu cuenta de Nous, la voz es la que elegiste en Hermes.",
-                                             "Mit deinem Nous-Konto hörst du die Stimme, die du in Hermes gewählt hast.")}
-        if heard not in voices(service, str(setting(key, "") or HEARD[service][1])):
+            return {"ok": False, "error": live_rtc.nous_voice.chosen_in_hermes()}
+        if heard not in voices(service):
             return {"ok": False, "error": tr("Voix inconnue", "Unknown voice", "Voz desconocida", "Unbekannte Stimme") + f" : {heard}"}
         return _keep(setting, save, {key: heard})
     if rules is not None:
@@ -601,7 +596,7 @@ def screen_cli(args: Any, *, setting: Callable[[str, Any], Any], dispatch: Optio
 
 def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out: Callable[[str], None] = print,
             setting: Optional[Callable[[str, Any], Any]] = None, stdin: Any = None,
-            save: Optional[Callable[[str, Any], None]] = None, dispatch: Optional[Callable[..., Any]] = None) -> int:
+            save: Optional[Callable[[str, Any], None]] = None, dispatch: Optional[Callable[..., Any]] = None, media: Any = None) -> int:
     command = getattr(args, "talaria_command", None)
     setting = setting or (lambda key, default: default)
     if command == "token":
@@ -623,7 +618,7 @@ def run_cli(args: Any, *, runner: Callable[[list[str]], int] | None = None, out:
                               color=getattr(args, "color", ""))))
         return 0
     if command == "brain":
-        return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)), save=save)
+        return brain.serve(setting, stdin=stdin, dispatch=dispatch, drive=bool(getattr(args, "drive", False)), save=save, media=media)
     if command == "screen":
         return screen_cli(args, setting=setting, dispatch=dispatch, out=out)
     if command == "journal":

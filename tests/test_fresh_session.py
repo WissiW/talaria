@@ -114,7 +114,7 @@ def test_an_agent_is_busy_until_it_has_ended():
 def test_the_voice_of_the_last_session_is_closed_once_and_the_next_one_opens(monkeypatch):
     opened, closed = [], []
     monkeypatch.setattr(live_rtc, "exchange", lambda sdp, setting, rules=False: (opened.append(sdp), {"ok": True, "sdp": "r", "release_id": f"id-{sdp}"})[1])
-    monkeypatch.setattr(live_rtc, "close", lambda rid: (closed.append(rid), {"ok": True})[1])
+    monkeypatch.setattr(live_rtc, "nous_voice", NS(close=lambda rid: (closed.append(rid), {"ok": True})[1]))
     monkeypatch.setattr(live_rtc, "_online", lambda: True)
     monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
     monkeypatch.setattr(brain, "profile_memory", lambda: "")

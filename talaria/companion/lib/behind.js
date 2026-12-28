@@ -43,7 +43,7 @@ class Behind {
     this.say('listening', L('behindListen'), '')
     this.ui.show()
     this.ui.listen(this.id)
-    this.brain.send({ type: 'warm', hears: true })   // what writes their words down loads while they speak
+    this.brain.send({ type: 'warm' })   // the connection to its model opens while they speak
     this.still(LISTEN_MS, () => { this.pressedAt = this.clock() + LATE_MS; this.heard() })
     this.watchLock()
   }

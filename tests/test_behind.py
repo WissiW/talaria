@@ -29,6 +29,7 @@ def reply(content="", *calls):
 
 class App:
     """The real `serve`, with what the app says and hears. `turns`: the model's replies, in order. `hands`: on Windows and Linux."""
+    media = None   # what Hermes gives the plugin to transcribe with (hears)
 
     def __init__(self, monkeypatch, *turns, dispatch=None, agent=None, stream=None, setting=lambda key, default: default, hands=None, out=None):
         self.lines, self.out, self.asked, self.ran, self.handed = queue.Queue(), out or io.StringIO(), [], [], []
@@ -60,6 +61,7 @@ class App:
         self.driver = hands and Driver(hands, POLICY, platform="linux", browser=lambda url: None, launch=hands.opens, sleep=lambda s: None)
         threading.Thread(target=brain.serve, args=(setting,), daemon=True,
                          kwargs={"stdin": iter(self.lines.get, None), "stdout": self.out, "complete": complete, "dispatch": run,
+                                 "media": NS(transcribe=lambda path: self.media.transcribe(path), settings=lambda: self.media.settings()),
                                  **({"drive": True, "driver": self.driver} if hands else {})}).start()
 
     def say(self, **message):
@@ -613,11 +615,10 @@ VOICE = base64.b64encode(b"webm").decode()
 INBOX = {"app": "Thunderbird", "title": "Inbox"}
 
 
-def hears(monkeypatch, tmp_path, transcribe):
-    """Hermes's own transcription, and where Talaria keeps the sound meanwhile."""
-    for name in ("speech", "speech.voice", "speech.voice.mode"):
-        monkeypatch.setitem(sys.modules, name, ModuleType(name))
-    sys.modules["speech.voice.mode"].transcribe_recording = transcribe
+def hears(monkeypatch, tmp_path, transcribe, on=True):
+    """Hermes's transcription (`ctx.media`), and where Talaria keeps the sound meanwhile. `on`: not turned off in Hermes's settings."""
+    monkeypatch.setattr(App, "media", NS(transcribe=lambda path: NS(text=transcribe(path), provider="local"),
+                                         settings=lambda: NS(transcription_enabled=on)))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
@@ -643,7 +644,7 @@ def test_what_was_said_is_heard_then_answered_and_its_sound_is_erased(monkeypatc
 
     def transcribe(path):
         kept.append((Path(path).suffix, Path(path).read_bytes()))
-        return {"success": True, "transcript": " Quelle heure est-il à Tokyo ? "}
+        return " Quelle heure est-il à Tokyo ? "
     hears(monkeypatch, tmp_path, transcribe)
     app = App(monkeypatch, reply("Vingt heures."), hands=Hands())
     speak(app)
@@ -666,7 +667,7 @@ def test_their_voice_is_heard_in_their_language_unless_they_chose_another(monkey
 
     def transcribe(path):
         told.append(hook())
-        return {"success": True, "transcript": "Quelle heure est-il ?"}
+        return "Quelle heure est-il ?"
     hears(monkeypatch, tmp_path, transcribe)
     monkeypatch.setitem(sys.modules, "hermes_cli", ModuleType("hermes_cli"))
     monkeypatch.setitem(sys.modules, "hermes_cli.config", NS(load_config=lambda: {"stt": stt}))
@@ -678,8 +679,15 @@ def test_their_voice_is_heard_in_their_language_unless_they_chose_another(monkey
     assert hook() is None, "what else Hermes transcribes is not ours"
 
 
-def test_nothing_said_ends_there(monkeypatch, tmp_path):
-    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": "", "no_speech": True})
+@pytest.mark.parametrize("silence", ["", "  ", ValueError("Groq returned empty transcript"), ValueError("Transcription returned an empty transcript"),
+                                     "Thank you.", " Bye. Bye.", "Sous-titres réalisés par la communauté d'Amara.org"])
+def test_nothing_said_ends_there(monkeypatch, tmp_path, silence):
+    """Nor what a recogniser writes down when nobody spoke."""
+    def transcribe(path):
+        if isinstance(silence, Exception):
+            raise silence
+        return silence
+    hears(monkeypatch, tmp_path, transcribe)
     app = App(monkeypatch, hands=Hands())
     speak(app)
     app.ask("Et là ?", "behind-2")
@@ -688,18 +696,16 @@ def test_nothing_said_ends_there(monkeypatch, tmp_path):
     assert len(app.asked) == 1 and not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("how", ["no module", "raises", "says so", "not a sound"])
-def test_a_voice_that_cannot_be_transcribed_is_said_plainly(monkeypatch, tmp_path, how):
+@pytest.mark.parametrize("how, said", [("no service", "unheard"), ("raises", "unheard"), ("not a sound", "unheard"), ("off", "dictation_off")])
+def test_a_voice_that_cannot_be_transcribed_is_said_plainly(monkeypatch, tmp_path, how, said):
     def transcribe(path):
-        if how == "raises":
-            raise RuntimeError("whisper")
-        return {"success": how != "says so", "transcript": "x", "error": "key sk-1 refused"}
-    hears(monkeypatch, tmp_path, transcribe)
-    if how == "no module":
-        monkeypatch.setitem(sys.modules, "speech.voice.mode", None)
+        raise ValueError("key sk-1 refused")
+    hears(monkeypatch, tmp_path, transcribe, on=how != "off")
+    if how == "no service":
+        monkeypatch.setattr(App, "media", None)
     app = App(monkeypatch, hands=Hands())
     speak(app, **({"audio": "a"} if how == "not a sound" else {}))
-    assert app.wait("error") == {"type": "error", "id": "behind-1", "error": brain.SPOKEN["unheard"]["fr"]}
+    assert app.wait("error") == {"type": "error", "id": "behind-1", "error": brain.SPOKEN[said]["fr"]}
     app.ask("Et là ?", "behind-2")   # and it goes on
     assert app.wait("done", task_id="behind-2") and len(app.asked) == 1 and not list(tmp_path.iterdir())
 
@@ -714,7 +720,7 @@ def test_a_slow_transcription_holds_nothing_up_once_stopped(monkeypatch, tmp_pat
         Path(path).parent.mkdir(exist_ok=True)   # as on Windows, where a file being read is not erased
         Path(path).write_bytes(b"webm")
         over.set()
-        return {"success": True, "transcript": "Trop tard"}
+        return "Trop tard"
     hears(monkeypatch, tmp_path, transcribe)
     app = App(monkeypatch, hands=Hands())
     speak(app)
@@ -738,7 +744,7 @@ def test_the_screen_is_asked_for_with_the_window_of_the_request(monkeypatch, tmp
 
     def transcribe(path):
         hands.windows = windows(("Slack", "#equipe"))
-        return {"success": True, "transcript": "Explique ce mail"}
+        return "Explique ce mail"
     hears(monkeypatch, tmp_path, transcribe)
     app = App(monkeypatch, reply("", call), hands=hands)
     speak(app)
@@ -847,7 +853,7 @@ def opener(monkeypatch, *turns, platform="linux", setting=lambda key, default: d
     ("win32", "Ouvre les réglages", "ms-settings:"), ("win32", "Ouvre les paramètres du wifi", "ms-settings:network-wifi"), ("linux", "Ouvre les réglages", "parametres")])
 def test_only_something_to_open_and_it_is_there_opens_at_once(monkeypatch, tmp_path, platform, words, opened):
     """No question, no model: nothing else could be done of it."""
-    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": words})
+    hears(monkeypatch, tmp_path, lambda path: words)
     app, out = opener(monkeypatch, platform=platform)
     app.driver.wrote = left = ("Thunderbird", "Inbox", "Je pars demain", "Message")
     speak(app)
@@ -969,7 +975,7 @@ def test_what_they_protect_is_refused_at_once_by_the_lists_of_now(monkeypatch, p
 
 def test_an_opening_taken_back_does_not_come(monkeypatch, tmp_path):
     go = threading.Event()
-    hears(monkeypatch, tmp_path, lambda path: go.wait(5) and {"success": True, "transcript": "Ouvre Notes"})
+    hears(monkeypatch, tmp_path, lambda path: go.wait(5) and "Ouvre Notes")
     app, out = opener(monkeypatch)
     app.wait("ready")
     speak(app)
@@ -1209,7 +1215,7 @@ def left_alone(app):
     ("Montre-moi où est le bouton Exporter", [{"x": 900, "y": 84, "w": 96, "h": 32, "name": "Exporter"}]),   # not the text in it
     ("Où est Envoyer ?", [{"x": 900, "y": 450, "w": 80, "h": 40, "name": "Envoyer"}])])   # nor the group around it
 def test_the_bubble_gets_the_whole_frame_and_keeps_it_fifteen_seconds(monkeypatch, tmp_path, words, places):
-    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": words})
+    hears(monkeypatch, tmp_path, lambda path: words)
     app = seer(monkeypatch)
     speak(app, shows=True)
     assert app.wait("done") == QUIET
@@ -1278,7 +1284,7 @@ def test_a_title_that_counts_is_still_that_window(monkeypatch, tmp_path):
 
     def transcribe(path):
         app.hands.windows = windows(("Thunderbird", "(3) Inbox"))
-        return {"success": True, "transcript": "Montre-moi où est le bouton Exporter"}
+        return "Montre-moi où est le bouton Exporter"
     hears(monkeypatch, tmp_path, transcribe)
     speak(app, shows=True)
     assert app.wait("done") == QUIET and frames(app)
@@ -1326,7 +1332,7 @@ def test_a_window_of_theirs_that_may_not_be_read_is_not_shown(monkeypatch, tmp_p
     def transcribe(path):
         app.hands.windows = windows(("Slack", "#equipe")) if how == "another window" else app.hands.windows
         lists.update({"blocked_apps": ["Thunderbird"]} if how == "protected" else {})   # since this brain started
-        return {"success": True, "transcript": "Montre-moi où est le bouton Exporter" if sure else "Où est Exporter ?"}
+        return "Montre-moi où est le bouton Exporter" if sure else "Où est Exporter ?"
     app.wait("ready")
     hears(monkeypatch, tmp_path, transcribe)
     app.hands.summary = "capture mode=ax 1000x500 app=Thunderbird window='Inbox'\n" if how == "empty" else FRAMES
@@ -1432,7 +1438,7 @@ class Talk:
 def test_the_bubble_and_the_brain_speak_the_same_words(monkeypatch, tmp_path, heard, turns, there, shown, after):
     if not shutil.which("node"):
         pytest.skip("node is missing")
-    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard})
+    hears(monkeypatch, tmp_path, lambda path: heard)
     monkeypatch.setattr(driver, "app_called", lambda name, platform: name if name == "notes" else "")
     hands = Hands()
     hands.windows = windows(tuple(there.values())) if there else []
@@ -1451,7 +1457,7 @@ def test_the_bubble_frames_what_the_brain_found_until_it_is_told_or_closed(monke
     if not shutil.which("node"):
         pytest.skip("node is missing")
     heard = ["Montre-moi où est le bouton Envoyer", "Montre-moi où est le bouton Imprimer"]
-    hears(monkeypatch, tmp_path, lambda path: {"success": True, "transcript": heard.pop(0)})
+    hears(monkeypatch, tmp_path, lambda path: heard.pop(0))
     now, go = [0.0], threading.Event()
     with Talk(monkeypatch, pointed([]), hands=Hands(FRAMES)) as bubble:
         def sleep(seconds):

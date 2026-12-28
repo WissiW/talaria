@@ -540,6 +540,20 @@ test('Gemini Live: its ticket comes from the brain that runs already, and from H
   assert.ok(!JSON.stringify([r.session.snapshot(), r.saved]).includes('yes'), 'the ticket is written nowhere')
 })
 
+test('a key put in Hermes since the brain said which voice: the session opens on the voice of now', async () => {
+  const r = rig()
+  const settled = async () => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+  r.session.start()
+  r.session.onBrain({ type: 'ready', model: 'm', engine: 'gpt-live', gemini_key: false, tickets: true })
+  r.session.onOffer('v=0')
+  r.session.onBrain({ type: 'rtc', ok: false, engine: 'gemini' })
+  assert.deepEqual([r.voiceUsed.engine, r.session.snapshot().brain.engine, r.session.snapshot().brain.gemini_key], ['gemini', 'gemini', true])
+  r.session.onBrain({ type: 'token', id: r.sent.at(-1).id, ticket: { ok: true, engine: 'gpt-live' } })   // and an OpenAI key just after
+  await settled()
+  assert.deepEqual([r.voiceUsed.engine, r.voiceUsed.started, r.session.snapshot().brain.engine], ['gpt-live', 'gpt-live', 'gpt-live'])
+  assert.ok(r.session.phase === 'connecting' && !r.session.items.length, 'nothing went wrong, nothing is said')
+})
+
 test('a session opens the connection to its model while the voice connects', () => {
   const r = rig()
   r.session.start()

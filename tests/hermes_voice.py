@@ -1,9 +1,10 @@
-"""The functions of Hermes the voice calls, with the names, the arguments and the answers of the real ones (Hermes 1.0.7 and later)."""
+"""The functions of Hermes the voice calls, with the names, the arguments and the answers of the real ones (Hermes 1.0.8 and later)."""
 import io
 import json
 import sys
 import urllib.error
 from dataclasses import dataclass
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Optional
 
@@ -37,9 +38,42 @@ class LiveSessionRequest:   # speech.voice.live_engines
     no_search: bool = False
 
 
+def put(monkeypatch, modules):
+    for name, inside in modules.items():
+        module = ModuleType(name)
+        vars(module).update(inside)
+        monkeypatch.setitem(sys.modules, name, module)
+        parent, _, child = name.rpartition(".")
+        if parent:
+            setattr(sys.modules[parent], child, module)
+
+
+class Secrets:
+    """`agent.secret_scope`. `keys`: what this profile keeps now, read only in a scope built for it, and never put in this process."""
+
+    def __init__(self, monkeypatch, keys, home="/nowhere/hermes"):
+        self.keys, self.home, self.bound = keys, Path(home), []
+        put(monkeypatch, {
+            "agent": {}, "hermes_constants": {"get_hermes_home": lambda: self.home},
+            "agent.secret_scope": {"build_profile_secret_scope": self.build, "set_secret_scope": self.bind,
+                                   "reset_secret_scope": self.bound.remove, "get_secret": self.get}})
+
+    def build(self, home):
+        assert home == self.home
+        return dict(self.keys)
+
+    def bind(self, secrets, *, profile_home=None):
+        assert profile_home == str(self.home)
+        self.bound.append(secrets)
+        return secrets
+
+    def get(self, name, default=None):
+        return self.bound[-1].get(name, default) if self.bound else default
+
+
 class Hermes:
     """`source`: the account its next call would take. `nous`: a paid Nous account is signed in. `opens`: what each try to
-    open gives, an account to open on or an error; Nous when none is left. `keys`: what `get_secret` finds. `posts`: what
+    open gives, an account to open on or an error; Nous when none is left. `keys`: those of the profile. `posts`: what
     OpenAI answers to each try, None for a yes."""
 
     def __init__(self, monkeypatch, *, source=NOUS, auth="auto", nous=True, opens=(), config=None, keys=None, posts=(), gauges=None):
@@ -48,23 +82,16 @@ class Hermes:
         self.asked, self.opened, self.released, self.sent, self.portal = [], [], [], [], []
         self.online = True
         modules = {
-            "speech": {}, "speech.voice": {}, "agent": {}, "hermes_cli": {},
-            "speech.voice.live": {"gpt_live_status": self.gpt_live_status, "SOURCE_NOUS": NOUS,
-                                  "GPT_LIVE_VOICES": ("marin", "cedar", "quartz")},
+            "speech": {}, "speech.voice": {}, "hermes_cli": {},
+            "speech.voice.live": {"gpt_live_status": self.gpt_live_status, "SOURCE_NOUS": NOUS},
             "speech.voice.live_engines": {"LiveSessionRequest": LiveSessionRequest, "create_live_session": self.create_live_session,
                                           "release_live_session": self.release_live_session},
-            "agent.secret_scope": {"get_secret": lambda name, default=None: self.keys.get(name, default)},
-            "hermes_cli.config": {"load_config": lambda: self.config, "reload_env": lambda: 0},
+            "hermes_cli.config": {"load_config": lambda: self.config},
             "hermes_cli.urllib_security": {"open_credentialed_url": self.open_credentialed_url},
             "hermes_cli.plugin_provider_requests": {"credentialed_provider_request": self.credentialed_provider_request},
         }
-        for name, inside in modules.items():
-            module = ModuleType(name)
-            vars(module).update(inside)
-            monkeypatch.setitem(sys.modules, name, module)
-            parent, _, child = name.rpartition(".")
-            if parent:
-                setattr(sys.modules[parent], child, module)
+        put(monkeypatch, modules)
+        self.secrets = Secrets(monkeypatch, self.keys)
 
     def gpt_live_status(self, voice: dict) -> dict:
         assert voice == (self.config.get("voice") or {})

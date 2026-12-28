@@ -322,7 +322,7 @@ def register(ctx: Any) -> None:
                          args_hint="[on|off|guide on|guide off|setup]", busy_policy="dispatch")
     ctx.register_cli_command("talaria", "Talaria: live control of this computer", commands.setup_cli,
                              lambda args: commands.run_cli(args, setting=plugin.setting, save=getattr(ctx, "set_config", None),
-                                                          dispatch=getattr(ctx, "dispatch_tool", None)),
+                                                          dispatch=getattr(ctx, "dispatch_tool", None), media=getattr(ctx, "media", None)),
                              description="hermes talaria setup [--apply] | app [--open] | token")
     skill = Path(__file__).parent / "skills" / "live-control" / "SKILL.md"
     if skill.exists():

@@ -33,36 +33,21 @@ def no_apps(monkeypatch):
     monkeypatch.setattr(driver, "_cached_apps", lambda platform: {})
 
 
-@pytest.fixture
-def hermes_voices(monkeypatch):
-    Hermes(monkeypatch)
-    gemini = types.ModuleType("speech.voice.gemini_live")
-    gemini.GEMINI_LIVE_VOICES = ("Puck", "Kore", "Charon")
-    monkeypatch.setitem(sys.modules, "speech.voice.gemini_live", gemini)
-    monkeypatch.setattr(live, "own_api_key", lambda: "")
-
-
 # ── The voice one hears ────────────────────────────────────────────────────
-def test_the_voices_are_those_of_the_service_in_hermess_own_list(hermes_voices):
+def test_the_voices_are_those_of_the_service_the_starting_one_first():
     kept = Kept(live_engine="gpt-live", rtc_auth="api_key")
     now = commands.choices(kept.read)
-    assert (now["heard"], now["heard_start"], now["voices"]) == ("cedar", "cedar", ["cedar", "marin", "quartz"])
+    assert (now["heard"], now["heard_start"], now["voices"]) == ("cedar", "cedar", ["cedar", *(v for v in live_rtc.VOICES if v != "cedar")])
     assert kept.choose(heard="quartz")["heard"] == "quartz" and kept["rtc_voice"] == "quartz"
     now = kept.choose(voice="gemini")
-    assert (now["heard"], now["voices"]) == ("Kore", ["Kore", "Puck", "Charon"])
+    assert (now["heard"], now["voices"]) == ("Kore", ["Kore", *(v for v in live.VOICES if v != "Kore")])
     assert kept.choose(heard="Puck")["heard"] == "Puck"
     assert kept == {"live_engine": "gemini", "rtc_auth": "api_key", "rtc_voice": "quartz", "live_voice": "Puck"}   # each service keeps its own
 
 
-def test_a_voice_the_service_does_not_have_is_not_kept(hermes_voices):
+def test_a_voice_the_service_does_not_have_is_not_kept():
     kept = Kept(live_engine="gpt-live", rtc_auth="api_key")
     assert kept.choose(heard="Puck")["ok"] is False and "rtc_voice" not in kept
-
-
-def test_without_hermess_list_only_the_present_voice_is_there():
-    kept = Kept(live_engine="gpt-live", rtc_auth="api_key", rtc_voice="willow")
-    assert commands.choices(kept.read)["voices"] == ["willow"]
-    assert not kept.choose(heard="marin")["ok"]
 
 
 def call(monkeypatch, kept, *answers):
@@ -123,7 +108,6 @@ def test_without_instructions_our_rules_are_alone():
 
 def test_the_call_takes_the_instructions_of_now(monkeypatch):
     hermes = Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"})
-    assert WORDS in "".join(live_rtc.exchange("v=0\r\n", Kept(live_instructions=WORDS).read)["instructions"])
     live_rtc.exchange("v=0\r\n", Kept(live_instructions=WORDS, rtc_auth="api_key").read)
     assert WORDS in hermes.sent[0].session["instructions"]
 

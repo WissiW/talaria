@@ -10,7 +10,7 @@ from types import ModuleType, SimpleNamespace as NS
 import pytest
 
 from talaria import brain, live_rtc
-from tests.hermes_voice import Hermes, VendorRefusal, VendorUnreachable
+from tests.hermes_voice import Hermes, VendorUnreachable
 
 LANGS = ("fr", "en", "es", "de")
 
@@ -92,26 +92,6 @@ def test_a_hermes_whose_client_is_asked_another_way_asks_for_an_update_too(error
     said = error_of(brain.hermes_complete("m", resolve=resolve))
     assert said["error"] == brain.spoken("hermes_changed") and str(error) in said["detail"]
 
-
-def test_a_sign_in_that_could_not_be_read_blames_neither_hermes_nor_talaria(monkeypatch):
-    monkeypatch.setenv("TALARIA_LANG", "en")
-
-    class ConnectError(Exception):   # httpx's: not an OSError
-        pass
-    Hermes(monkeypatch, opens=[ConnectError("no route")] * 2)
-    said = voice()
-    assert "ConnectError" not in said["error"] and "update" not in said["error"] and "ConnectError" in said["detail"]
-    monkeypatch.setattr(live_rtc, "_online", lambda: False)
-    assert voice()["error"].startswith(OFFLINE["en"])
-
-
-@pytest.mark.parametrize("lang", LANGS)
-def test_a_hermes_whose_voice_changed_asks_for_an_update(monkeypatch, lang):
-    monkeypatch.setenv("TALARIA_LANG", lang)
-    Hermes(monkeypatch)
-    sys.modules["speech.voice.live"].gpt_live_status = lambda: {}   # it takes the settings no more
-    said = voice()
-    assert "TypeError" not in said["error"] and brain.spoken("hermes_changed") in said["error"] and "TypeError" in said["detail"]
 
 
 @pytest.mark.parametrize("status, text", [
@@ -242,13 +222,10 @@ KEYS = {"OPENAI_API_KEY": "sk-one"}
                                           (404, '{"error": {"code": "model_not_found"}}')))
 def test_a_voice_account_refused_is_checked_not_tried_again(monkeypatch, status, body, lang):
     monkeypatch.setenv("TALARIA_LANG", lang)
-    Hermes(monkeypatch, opens=[VendorRefusal(503, ""), VendorRefusal(status, body)], keys=KEYS, posts=[(status, body)] * 2)
-    later = voice()["error"].partition(":")[2]   # « try again in a moment »
-    hermes, mine = voice(), voice(rtc_auth="api_key")
-    for said, account in ((mine, "OpenAI"), (hermes, "Nous")):
-        assert later not in said["error"] and account in said["error"] and "Gemini Live" in said["error"]
-        assert body in said["detail"] and "_" not in said["error"]
-    assert "Nous" not in mine["error"] and "OpenAI" not in hermes["error"]
+    Hermes(monkeypatch, keys=KEYS, posts=[(503, "")] + [(status, body)] * 2)
+    later, said = voice(rtc_auth="api_key")["error"].partition(":")[2], voice(rtc_auth="api_key")   # « try again in a moment »
+    assert later not in said["error"] and "OpenAI" in said["error"] and "Gemini Live" in said["error"] and "Nous" not in said["error"]
+    assert body in said["detail"] and "_" not in said["error"]
 
 
 def test_the_voice_on_an_openai_key_never_blames_the_hermes_quota(monkeypatch):
@@ -262,15 +239,15 @@ def test_the_voice_on_an_openai_key_never_blames_the_hermes_quota(monkeypatch):
 
 OFFLINE = {"fr": "Pas de connexion Internet", "en": "No Internet connection", "es": "Sin conexión a Internet",
            "de": "Keine Internetverbindung"}
-UNREACHABLE = VendorUnreachable("[Errno 8] nodename nor servname provided, or not known")
+UNREACHABLE = urllib.error.URLError(OSError(8, "nodename nor servname provided"))
 
 
 @pytest.mark.parametrize("lang", LANGS)
-@pytest.mark.parametrize("auth", ("nous", "api_key", "auto"))
+@pytest.mark.parametrize("auth", ("api_key", "auto"))
 def test_without_internet_the_voice_says_so(monkeypatch, lang, auth):
     monkeypatch.setenv("TALARIA_LANG", lang)
     monkeypatch.setattr(live_rtc, "_online", lambda: False)
-    Hermes(monkeypatch, opens=[UNREACHABLE], keys=KEYS, posts=[urllib.error.URLError(OSError(8, "nodename nor servname provided"))])
+    Hermes(monkeypatch, opens=[VendorUnreachable("nodename")], keys=KEYS, posts=[UNREACHABLE])
     said = voice(rtc_auth=auth)
     assert "injoignable" not in said["error"] and "urlopen" not in said["error"]
     assert said["error"].startswith(OFFLINE[lang]) and "nodename" in said["detail"]
@@ -278,8 +255,8 @@ def test_without_internet_the_voice_says_so(monkeypatch, lang, auth):
 
 def test_a_voice_out_of_reach_alone_is_not_a_missing_connection(monkeypatch):
     monkeypatch.setenv("TALARIA_LANG", "en")
-    Hermes(monkeypatch, opens=[UNREACHABLE])
-    said = voice()   # the rest of the Internet answers
+    Hermes(monkeypatch, keys=KEYS, posts=[UNREACHABLE])
+    said = voice(rtc_auth="api_key")   # the rest of the Internet answers
     assert "Internet" not in said["error"] and "in a moment" in said["error"] and "nodename" in said["detail"]
 
 
@@ -308,16 +285,6 @@ def test_without_internet_the_model_is_not_blamed(monkeypatch, lang):
 def test_a_model_on_this_network_needs_no_internet(monkeypatch, url):
     monkeypatch.setattr(live_rtc, "_online", lambda: False)
     assert error_of(failing(APIConnectionError(url)))["error"] == brain.spoken("busy")
-
-
-def test_a_voice_refused_is_not_a_missing_connection(monkeypatch):
-    monkeypatch.setenv("TALARIA_LANG", "en")
-    monkeypatch.setattr(live_rtc, "_online", lambda: False)
-    Hermes(monkeypatch, opens=[UNREACHABLE], keys=KEYS, posts=[(503, '{"error": {"code": "overloaded"}}')])
-    said = voice(rtc_auth="auto")
-    assert "Internet" not in said["error"] and "GPT-Live" in said["error"]
-    assert "overloaded" not in said["error"] and "503" not in said["error"]   # for the trace only
-    assert "overloaded" in said["detail"] and "nodename" in said["detail"]
 
 
 # ── The Hermes agent fails a task handed to it ─────────────────────────────

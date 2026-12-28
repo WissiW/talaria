@@ -11843,8 +11843,8 @@ enum SelfTest {
             }
             func main<T>(_ work: () -> T) -> T { DispatchQueue.main.sync(execute: work) }
         }
-        func called(_ name: String, opens: Double = 0) -> Room {
-            let room = Room(place.appendingPathComponent(name), opens: opens)
+        func called(_ name: String, opens: Double = 0) -> Room { call(Room(place.appendingPathComponent(name), opens: opens)) }
+        func call(_ room: Room) -> Room {
             room.main { room.session.start() }
             _ = until(5) { room.session.testCalls == 1 }
             room.main { room.session.testOpening(0) }
@@ -11883,6 +11883,22 @@ enum SelfTest {
         quits.main { quits.session.stop(reason: "", waitForRelease: true) }
         check("Talaria quittée pendant que Hermes ouvre la voix : elle attend qu'elle soit fermée", quits.told.last == "fermée", "\(quits.told)")
         close(quits)
+        let moved = Room(place.appendingPathComponent("quatre"))
+        moved.session.testBrain(["/bin/sh", "-c", """
+            echo '{"type": "ready", "engine": "gpt-live", "approvals": "off"}'
+            while read -r line; do case "$line" in *'"rules":true'*) echo '{"type": "rtc", "ok": false, "engine": "gemini"}';; esac; done
+            """])
+        moved.main { moved.session.prewarm() }
+        _ = until(5) { moved.session.testReady }
+        var tickets = 0
+        moved.session.ticket = { _ in
+            tickets += 1
+            return HermesBridge.read(#"{"ok": true, "engine": "gemini", "token": "t", "ws_url": "ws://127.0.0.1:9", "model": "gemini-essai", "approvals": "off"}"#)
+        }
+        _ = call(moved)
+        let opened = until(5) { moved.main { Activity.shared.model } == "gemini-essai" }
+        check("Une clé Gemini mise dans Hermes depuis que le cerveau est prêt : la séance s'ouvre sur Gemini", opened && tickets == 1, "\(tickets) ticket(s)")
+        close(moved)
         let silent = Room(place.appendingPathComponent("trois"))
         silent.main { silent.session.prewarm() }
         _ = until(5) { silent.session.testReady }

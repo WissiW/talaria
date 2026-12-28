@@ -1,8 +1,8 @@
 """Talaria Live: the voice session, run by the Talaria Live Mac app on Gemini Live.
 
-Hermes's part is small and stays on this machine: it resolves the user's Gemini API key the way
-Hermes's own Gemini Live voice does, locks the whole session setup (model, voice, instructions and
-the screen-control tools) inside a single-use ephemeral token, and hands the app only that token.
+Hermes's part is small and stays on this machine: it reads the Gemini API key of the user's profile,
+locks the whole session setup (model, voice, instructions and the screen-control tools) inside a
+single-use ephemeral token, and hands the app only that token.
 The key never reaches the app, and the app cannot change the tools it was given.
 
 The app then streams the screen and the microphone straight to Gemini Live, and runs the tool calls
@@ -25,13 +25,17 @@ from .i18n import tr
 
 DEFAULT_MODEL = "gemini-live-1"   # best of those tried on ten spoken French requests, 2026-12-19 (8 to 10 right out of 10)
 DEFAULT_VOICE = "Kore"
+VOICES = ("Puck", "Kore", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel",
+          "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima",
+          "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat")
 API_ROOT = "https://generativelanguage.googleapis.com"
 TOKEN_URL = f"{API_ROOT}/v1beta/auth_tokens"
 WS_URL = ("wss://generativelanguage.googleapis.com/ws/"
           "google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained")
 TOKEN_TTL_MINUTES = 30
 NEW_SESSION_WINDOW_MINUTES = 2
-KEY_NAMES = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_LIVE_API_KEY")
+OWN_KEY = "TALARIA_GEMINI_API_KEY"   # the field of the plugin's settings (plugin.yaml)
+KEY_NAMES = (OWN_KEY, "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_LIVE_API_KEY")
 
 _MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]{1,80}$")
 _VOICE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,40}$")
@@ -280,40 +284,25 @@ def build_setup(*, model: str = DEFAULT_MODEL, voice: str = DEFAULT_VOICE, extra
     return setup
 
 
-KEY_FILE = os.path.expanduser("~/Library/Application Support/Talaria/gemini.key")
-
-
-def own_api_key() -> str:
-    """Talaria's own Gemini key, in a private file: no other Hermes agent can use it or be billed on it."""
+def key(*names: str) -> tuple[str, str]:
+    """The first of these keys the profile has, and its name, or ("", ""). Read in a scope made of what Hermes keeps now: one added
+    since this process started is there, and another profile's, that this process may hold, is not."""
     try:
-        with open(KEY_FILE, encoding="utf-8") as handle:
-            return handle.read().strip()
-    except OSError:
-        return ""
+        from agent import secret_scope  # noqa: PLC0415
+        from hermes_constants import get_hermes_home  # noqa: PLC0415
+        home = get_hermes_home()
+        scope = secret_scope.set_secret_scope(secret_scope.build_profile_secret_scope(home), profile_home=str(home))
+        try:
+            return next(((value, name) for name in names if (value := str(secret_scope.get_secret(name) or "").strip())), ("", ""))
+        finally:
+            secret_scope.reset_secret_scope(scope)
+    except Exception:
+        return "", ""
 
 
 def resolve_api_key() -> tuple[str, str]:
-    """The Gemini key Hermes already uses for its own Gemini Live voice, through Hermes's resolvers.
-    Talaria's own key file comes first. Returns (key, where it came from) or ("", "")."""
-    own = own_api_key()
-    if own:
-        return own, "Talaria"
-    try:
-        from speech.voice.gemini_live import resolve_gemini_live_api_key  # noqa: PLC0415 - Hermes's own owner
-        key, source = resolve_gemini_live_api_key()
-        if key:
-            return key, source
-    except Exception:
-        pass
-    try:
-        from agent.secret_scope import get_secret  # noqa: PLC0415 - documented plugin accessor
-        for name in KEY_NAMES:
-            value = get_secret(name)
-            if value:
-                return value, name
-    except Exception:
-        pass
-    return "", ""   # not in the environment: with several profiles in one Hermes, that key can be another one's
+    """The Gemini key, Talaria's own first, and its name, or ("", "")."""
+    return key(*KEY_NAMES)
 
 
 def _scrub(text: Any) -> str:
@@ -354,14 +343,10 @@ def mint_token(*, model: str = DEFAULT_MODEL, voice: str = DEFAULT_VOICE, extra_
     key = api_key if api_key is not None else resolve_api_key()[0]
     if not key:
         return {"ok": False, "error": tr(
-            "Aucune clé Gemini dans Hermes. Crée-la sur aistudio.google.com/apikey, puis dans un terminal : "
-            "hermes config set GEMINI_API_KEY <ta clé>",
-            "No Gemini key in Hermes. Create one at aistudio.google.com/apikey, then in a terminal: "
-            "hermes config set GEMINI_API_KEY <your key>",
-            "No hay clave de Gemini en Hermes. Créala en aistudio.google.com/apikey y luego, en un terminal: "
-            "hermes config set GEMINI_API_KEY <tu clave>",
-            "Kein Gemini-Schlüssel in Hermes. Erstelle einen auf aistudio.google.com/apikey, dann im Terminal: "
-            "hermes config set GEMINI_API_KEY <dein Schlüssel>")}
+            "Aucune clé Gemini dans Hermes. Crée-la sur aistudio.google.com/apikey, puis mets-la dans Hermes : Paramètres → Plugins → Talaria.",
+            "No Gemini key in Hermes. Create one at aistudio.google.com/apikey, then put it in Hermes: Settings → Plugins → Talaria.",
+            "No hay clave de Gemini en Hermes. Créala en aistudio.google.com/apikey y ponla en Hermes: Configuración → Plugins → Talaria.",
+            "Kein Gemini-Schlüssel in Hermes. Erstelle einen auf aistudio.google.com/apikey und trag ihn in Hermes ein: Einstellungen → Plugins → Talaria.")}
     try:
         setup = build_setup(model=model, voice=voice, extra_instructions=extra_instructions, resume_handle=resume_handle,
                             turn_detection=turn_detection, hands=hands)

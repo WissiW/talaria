@@ -98,9 +98,9 @@ def run_errand(task: str, *, interrupted: Callable[[], bool], ask: Ask = ask,
         if answer.get("failed"):  # the session ended first: its reason is not an answer
             return cut_short(error=f"Talaria Live stopped before the end: {answer.get('text') or 'closed'}")
         if answer.get("done") and answer.get("ended"):
-            return json.dumps({"ok": True, "done": False, "needs_yes": True, **covered({"answer": answer.get("text") or "", "steps": steps}),
-                               "note": "Not done: it needed the user's yes on their screen, and they did not give it. Do not do it "
-                                       "another way and do not hand it over again: tell them it waits for their yes."}, ensure_ascii=False)
+            return json.dumps({"ok": True, "done": False, **covered({"answer": answer.get("text") or "", "steps": steps}),
+                               "note": "Not done, for the reason the answer gives: tell the user that reason. A question in it is for them, not for you. "
+                                       "Do not do it another way, and do not hand it over again unless they ask."}, ensure_ascii=False)
         if answer.get("done"):
             return json.dumps({"ok": True, **covered({"answer": answer.get("text") or "", "steps": answer.get("steps") or []}),
                                "seconds": round(clock() - begun, 1)}, ensure_ascii=False)

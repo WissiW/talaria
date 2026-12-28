@@ -1,6 +1,9 @@
 """talaria_do: the errand goes to the app, the answer comes back, Stop cancels it."""
 import json
 
+import pytest
+
+from talaria.brain import SPOKEN
 from talaria.errand import run_errand
 
 
@@ -114,16 +117,17 @@ def test_nothing_done_yet_has_nothing_to_repeat():
     assert out["stopped"] == "stopped_by_user" and "steps" not in out
 
 
-def test_an_errand_that_needed_a_yes_nobody_gave_says_so_to_the_agent():
-    """Else the agent reads « ok » and a question, and may answer it itself, or delete the file its own way."""
+@pytest.mark.parametrize("why", ["no_yes", "unsent", "hands_first", "hermes_no", "moved", "not_shown", "unsaid_paste"])
+def test_an_errand_that_was_not_done_says_why_to_the_agent_and_nothing_else(why):
+    """Else the agent reads « ok » and a question, and may answer it itself, or delete the file its own way. Most of these waited for no yes."""
     app = App(polls_before_done=1)
     ask = app.ask
-    app.ask = lambda request: {**ask(request), **({"ended": True, "text": "Tu n'as pas répondu."} if request["cmd"] == "errand_result" else {})}
+    app.ask = lambda request: {**ask(request), **({"ended": True, "text": SPOKEN[why]["en"]} if request["cmd"] == "errand_result" else {})}
     out = go(app)
-    assert out["ok"] is True and out["done"] is False and out["needs_yes"] is True
-    assert out["answer"] == "Tu n'as pas répondu." and out["steps"] == ["Opening Calendar"]
+    assert out["ok"] is True and out["done"] is False and "needs_yes" not in out and "their yes" not in out["note"]
+    assert out["answer"] == SPOKEN[why]["en"] and out["steps"] == ["Opening Calendar"]
     assert "Do not do it another way" in out["note"]
-    assert "needs_yes" not in go(App()) and "done" not in go(App())
+    assert "done" not in go(App())
 
 
 def test_the_time_a_question_waits_is_not_the_errand_s():

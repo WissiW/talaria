@@ -48,11 +48,12 @@ class Speaker:
 
     def synthesize(self, text):
         self.written.append(text)
+        files = [path.with_name(f"{len(self.written)}-{path.name}") for path in self.files]   # its own each time, as Hermes's
         self.begun.set()
         self.go.wait(5)
-        for path in self.files:
+        for path in files:
             path.write_bytes(path.name.encode())
-        return NS(paths=tuple(map(str, self.files)))
+        return NS(paths=tuple(map(str, files)))
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_a_service_that_cannot_stream_gives_its_files_and_they_are_erased(talks,
     app = talks(media)
     app.say(type="say", id="say-1", text=f"Ta carte : {CARD}.")
     assert app.wait("said")["ok"] is True
-    assert [base64.b64decode(m["file"]) for m in sounds(app)[:-1]] == [b"a.mp3", b"b.mp3"] and media.written == ["Ta carte : [masqué]."]
+    assert [base64.b64decode(m["file"]) for m in sounds(app)[:-1]] == [b"1-a.mp3", b"1-b.mp3"] and media.written == ["Ta carte : [masqué]."]
     until(lambda: [path.name for path in tmp_path.iterdir()] == ["theirs.mp3"])
 
 

@@ -105,7 +105,7 @@ ends, on "quit" or without its app, and when another session takes its place.
 The app starts it ahead of time (when it launches), so it connects to the model lazily, on first use, and
 renews that connection when it gets old or is refused.
 What gets ready before it is needed:
-    app → brain   {"type": "warm", "hears"?}   that connection; "hears": what writes their words down too (Windows, Linux)
+    app → brain   {"type": "warm"}   that connection
     app → brain   {"type": "fresh"}   (Mac) a session ended, and nothing is under way: this process goes on for the next one, with a new
                   mind that keeps nothing of the last. brain → app   "ready" again, with what is protected and chosen by then. "fresh":
                   true in a "ready" says it can; not once the plugin was updated, nor after half a day, nor before an agent that was stopped
@@ -1283,6 +1283,10 @@ SPOKEN: dict[str, dict[str, str]] = {
                 "en": "I could not turn your voice into text, check the voice settings in Hermes or restart the computer",
                 "es": "no he podido pasar tu voz a texto, revisa los ajustes de voz en Hermes o reinicia el ordenador",
                 "de": "ich konnte deine Stimme nicht in Text umwandeln, sieh in Hermes bei den Spracheinstellungen nach oder starte den Computer neu"},
+    "dictation_off": {"fr": "la dictée est coupée dans Hermes, remets-la dans ses réglages de voix",
+                      "en": "voice input is off in Hermes, turn it back on in its voice settings",
+                      "es": "el dictado está desactivado en Hermes, vuelve a activarlo en sus ajustes de voz",
+                      "de": "die Spracheingabe ist in Hermes ausgeschaltet, schalte sie in den Spracheinstellungen wieder ein"},
     "window_gone": {"fr": "Je ne retrouve plus la fenêtre dont tu parlais.", "en": "I can't find the window you were talking about any more.",
                     "es": "Ya no encuentro la ventana de la que hablabas.", "de": "Ich finde das Fenster nicht mehr, von dem du gesprochen hast."},
     # Asked where something is in their window, and no frame can show it.
@@ -2519,13 +2523,10 @@ def heard_in(provider: str = "", language: Any = None, **_: Any) -> Optional[dic
     return {"language": ours}
 
 
-def warm_hearing() -> None:
-    """What Hermes writes their words down with, when it runs on this computer, loads while they speak. Nothing to do for a service."""
-    try:
-        from speech.transcription.lease import warm_stt_provider  # noqa: PLC0415 - Hermes core, present at run time
-        warm_stt_provider()
-    except Exception:  # noqa: BLE001 - it loads with the words, as before
-        pass
+# What a recogniser writes down when nobody spoke.
+_INVENTED = re.compile(r"(?:(?:thank you|thanks|bye|you|okay|ok|the end)[\s.,!]*)+|(?:thanks|thank you) for watching|subscribe to my channel|"
+                       r"(?:like and|please) subscribe|sous-titres(?: réalisés par la communauté d'amara\.org)?|(?:www\.)?(?:amara|mooji)\.org|"
+                       r"sottotitoli creati dalla comunità amara\.org|untertitel von stephanie geiges|продолжение следует|ご視聴ありがとうございました", re.I)
 
 
 class Behind(Brain):
@@ -2537,10 +2538,10 @@ class Behind(Brain):
     unread_page = "Answer with what you have."   # it can open nothing
     talks = False   # what it writes is the answer, kept as it is
 
-    def __init__(self, front: Brain, known: str, setting: Callable[[str, Any], Any]):
+    def __init__(self, front: Brain, known: str, setting: Callable[[str, Any], Any], media: Any = None):
         super().__init__(front.complete, max_steps=BEHIND_STEPS, stream=front.stream, provider=front.provider, run_tool=front.run_tool and self._tool,
                          hermes_tools=[t for t in front.tools if t["function"]["name"] in ("web_search", "web_extract", "ask_agent")])
-        self.front_brain, self.known, self.setting, self.personal = front, known, setting, False
+        self.front_brain, self.known, self.setting, self.personal, self.media = front, known, setting, False, media   # media: `ctx.media` of Hermes
         self.base = [t for t in self.tools if t["function"]["name"] in self.local] + [RECALL, LOOK, USE_SCREEN, FINISH]
         self.hermes = self.local | {"recall", "look", "use_screen"}
         self.screen_tools = set()
@@ -2554,30 +2555,37 @@ class Behind(Brain):
             args = {"task": f"{args['task']}\n\n{spoken('behind')}"}
         return self.front_brain.run_tool(name, args)   # type: ignore[misc]
 
+    def _dictates(self) -> bool:
+        try:
+            return self.media.settings().transcription_enabled
+        except Exception:  # noqa: BLE001 - not known: it is not said
+            return True
+
     def _transcribed(self, task_id: str, audio: Any, send: Callable[[dict[str, Any]], None]) -> str:
         """Their voice made into words by Hermes, and told to the app. "" ends the request: nothing was said, it failed, or it was stopped."""
-        out: Any = None
+        text: Optional[str] = None
         try:
             with tempfile.TemporaryDirectory(prefix="talaria-", ignore_cleanup_errors=True) as folder:
                 sound = Path(folder, "voice.webm")
                 sound.write_bytes(base64.b64decode(audio))
 
-                def words() -> Any:
+                def words() -> str:
                     _HEARING.set(True)   # in the context of this thread alone
                     try:
-                        from speech.voice.mode import transcribe_recording  # noqa: PLC0415 - Hermes core, present at run time
-                        return transcribe_recording(str(sound))
+                        return self.media.transcribe(str(sound)).text.strip()
                     finally:
                         shutil.rmtree(folder, ignore_errors=True)   # stopped before: Windows had kept the file while it was being read
-                out = self._until_cancelled(words, task_id)
-        except Exception:  # noqa: BLE001 - told below, without the reason: it can hold a key
-            pass
+                text = self._until_cancelled(words, task_id)
+        except Exception as exc:  # noqa: BLE001 - told below, without the reason: it can hold a key
+            if "empty transcript" in str(exc):   # an online service heard nothing: Hermes says it as an error
+                text = ""
         if task_id in self.cancelled:
             return ""
-        if not (isinstance(out, dict) and out.get("success")):
-            send({"type": "error", "id": task_id, "error": spoken("unheard")})
+        if text is None:
+            send({"type": "error", "id": task_id, "error": spoken("unheard" if self._dictates() else "dictation_off")})
             return ""
-        text = str(out.get("transcript") or "").strip()
+        if _INVENTED.fullmatch(text.rstrip(".! ")):
+            text = ""
         send({"type": "heard", "id": task_id, "text": text})
         return text
 
@@ -3744,7 +3752,7 @@ def aloud(message: dict[str, Any]) -> dict[str, Any]:
 
 
 class Calls:
-    """The voice sessions this process opens, and closes: nobody else can (`live_rtc.close`)."""
+    """The voice sessions this process opens, and closes: nobody else can (`nous_voice.close`)."""
 
     BACK_S = 300   # by then the Nous gateway has closed a session nobody speaks on
 
@@ -3811,7 +3819,7 @@ class Calls:
         limit = time.monotonic() + self.BACK_S
         while not live_rtc._online() and time.monotonic() < limit and not self.now.wait(1):
             pass
-        self.send({"type": "rtc_closed", **live_rtc.close(release_id)})
+        self.send({"type": "rtc_closed", **live_rtc.nous_voice.close(release_id)})
 
 
 def serve(setting: Callable[[str, Any], Any], **given: Any) -> int:
@@ -3834,7 +3842,7 @@ def serve(setting: Callable[[str, Any], Any], **given: Any) -> int:
 def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = None, stdout: Any = None,
            complete: Optional[Callable[..., Any]] = None,
            dispatch: Optional[Callable[..., Any]] = None, drive: bool = False,
-           driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None) -> int:
+           driver: Any = None, save: Optional[Callable[[str, Any], None]] = None, sound: Any = None, media: Any = None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     lock = threading.Lock()
@@ -3863,7 +3871,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         made = Brain(answers, extra_instructions=str(setting("live_instructions", "") or ""), hermes_tools=their_tools, run_tool=run_tool,
                      memory=safety.cover(known) if dispatch else "", provider=provider)
         made.known = known
-        return made, Behind(made, known, setting) if dispatch else None, known
+        return made, Behind(made, known, setting, media) if dispatch else None, known
     try:
         used = model, provider, effort = chosen()
         run_tool = None
@@ -3957,8 +3965,6 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
             elif kind == "warm":
                 if callable(getattr(brain.complete, "warm", None)):
                     threading.Thread(target=brain.complete.warm, daemon=True).start()
-                if message.get("hears") is True:
-                    threading.Thread(target=warm_hearing, daemon=True).start()
                 if callable(getattr(driver, "warm", None)):
                     threading.Thread(target=driver.warm, daemon=True).start()
             elif kind == "token":

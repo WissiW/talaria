@@ -25,6 +25,9 @@ from .i18n import tr
 
 DEFAULT_MODEL = "gemini-live-1"   # best of those tried on ten spoken French requests, 2026-12-19 (8 to 10 right out of 10)
 DEFAULT_VOICE = "Kore"
+VOICES = ("Puck", "Kore", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel",
+          "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima",
+          "Achird", "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat")
 API_ROOT = "https://generativelanguage.googleapis.com"
 TOKEN_URL = f"{API_ROOT}/v1beta/auth_tokens"
 WS_URL = ("wss://generativelanguage.googleapis.com/ws/"

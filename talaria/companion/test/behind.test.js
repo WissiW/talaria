@@ -39,10 +39,10 @@ function rig () {
   return r
 }
 
-test('what writes their words down, and the connection to its model, get ready while they speak', () => {
+test('the connection to its model gets ready while they speak', () => {
   const r = rig()
   r.press()
-  assert.deepEqual([r.warmed, r.sent], [[{ type: 'warm', hears: true }], []])
+  assert.deepEqual([r.warmed, r.sent], [[{ type: 'warm' }], []])
 })
 
 test('a press, the words, a press: they are shown, then the answer', () => {

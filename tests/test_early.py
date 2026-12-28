@@ -1,10 +1,9 @@
-"""What gets ready before it is needed: what writes their words down, the connection to the model, the voice's ticket."""
+"""What gets ready before it is needed: the connection to the model, the voice's ticket."""
 import io
 import json
-import sys
 import threading
 import time
-from types import ModuleType, SimpleNamespace as NS
+from types import SimpleNamespace as NS
 
 from talaria import brain, commands, live
 from tests.hermes_voice import Secrets
@@ -25,22 +24,10 @@ def talk(monkeypatch, lines, until, complete=None):
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-def test_what_writes_their_words_down_loads_while_they_speak(monkeypatch):
-    loaded, connected = threading.Event(), threading.Event()
-    lease = ModuleType("speech.transcription.lease")
-    lease.warm_stt_provider = loaded.set
-    for name, module in (("speech", ModuleType("speech")), ("speech.transcription", ModuleType("speech.transcription")), ("speech.transcription.lease", lease)):
-        monkeypatch.setitem(sys.modules, name, module)
-    model = NS(warm=connected.set)
-    talk(monkeypatch, [{"type": "warm"}], lambda out: connected.is_set(), model)
-    assert connected.is_set() and not loaded.is_set()   # the conversation has its own voice: nothing to load
-    talk(monkeypatch, [{"type": "warm", "hears": True}], lambda out: loaded.is_set(), model)
-    assert loaded.is_set()
-
-
-def test_without_that_in_hermes_it_loads_with_the_words_as_before(monkeypatch):
-    monkeypatch.setitem(sys.modules, "speech", None)
-    assert brain.warm_hearing() is None
+def test_the_connection_to_the_model_opens_while_they_speak(monkeypatch):
+    connected = threading.Event()
+    talk(monkeypatch, [{"type": "warm"}], lambda out: connected.is_set(), NS(warm=connected.set))
+    assert connected.is_set()
 
 
 def test_the_ticket_of_the_voice_comes_from_the_process_that_runs(monkeypatch):

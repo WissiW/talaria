@@ -1,4 +1,4 @@
-"""The functions of Hermes the voice calls, with the names, the arguments and the answers of the real ones (Hermes 1.0.7 and later)."""
+"""The functions of Hermes the voice calls, with the names, the arguments and the answers of the real ones (Hermes 1.0.8 and later)."""
 import io
 import json
 import sys
@@ -83,8 +83,7 @@ class Hermes:
         self.online = True
         modules = {
             "speech": {}, "speech.voice": {}, "hermes_cli": {},
-            "speech.voice.live": {"gpt_live_status": self.gpt_live_status, "SOURCE_NOUS": NOUS,
-                                  "GPT_LIVE_VOICES": ("marin", "cedar", "quartz")},
+            "speech.voice.live": {"gpt_live_status": self.gpt_live_status, "SOURCE_NOUS": NOUS},
             "speech.voice.live_engines": {"LiveSessionRequest": LiveSessionRequest, "create_live_session": self.create_live_session,
                                           "release_live_session": self.release_live_session},
             "hermes_cli.config": {"load_config": lambda: self.config},

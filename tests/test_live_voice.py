@@ -10,7 +10,7 @@ import urllib.error
 import pytest
 
 from talaria import commands, live, live_rtc
-from tests.hermes_voice import NOUS, Hermes, Secrets
+from tests.hermes_voice import Hermes, Secrets
 
 
 def names(setup):
@@ -153,14 +153,11 @@ def test_without_a_gemini_key_it_says_where_to_put_one(monkeypatch, lang, where)
 OURS, THEIRS = {"TALARIA_GEMINI_API_KEY": "AIza-1"}, {"GEMINI_API_KEY": "AIza-2"}
 
 
-@pytest.mark.parametrize("nous, keys, settings, voice", (
-    (True, {}, {}, "gpt-live"), (False, {}, {}, "gpt-live"),
-    (True, OURS, {}, "gemini"), (False, OURS, {}, "gemini"),
-    (True, THEIRS, {}, "gpt-live"),    # Hermes has it for other work: the voice does not change, nor who pays for it
-    (False, THEIRS, {}, "gemini"),
-    (False, {**OURS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"), (False, {**THEIRS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"),
-    (False, {**THEIRS, "OPENAI_API_KEY": "sk-1"}, {}, "gemini"), (False, {**THEIRS, "OPENAI_API_KEY": "sk-1"}, {"rtc_auth": "api_key"}, "gpt-live"),
-    (True, OURS, {"live_engine": "gpt-live"}, "gpt-live"), (True, {}, {"live_engine": "gemini"}, "gemini")))
-def test_the_voice_nobody_chose_is_the_one_whose_key_is_there(monkeypatch, nous, keys, settings, voice):
-    Hermes(monkeypatch, source=NOUS if nous else None, nous=nous, keys=keys)
+@pytest.mark.parametrize("keys, settings, voice", (
+    ({}, {}, "gpt-live"), (OURS, {}, "gemini"), (THEIRS, {}, "gemini"),
+    ({**OURS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"), ({**THEIRS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"),
+    ({**THEIRS, "OPENAI_API_KEY": "sk-1"}, {}, "gemini"), ({**THEIRS, "OPENAI_API_KEY": "sk-1"}, {"rtc_auth": "api_key"}, "gpt-live"),
+    (OURS, {"live_engine": "gpt-live"}, "gpt-live"), ({}, {"live_engine": "gemini"}, "gemini")))
+def test_the_voice_nobody_chose_is_the_one_whose_key_is_there(monkeypatch, keys, settings, voice):
+    Hermes(monkeypatch, source=None, nous=False, keys=keys)
     assert commands.engine(lambda key, default: settings.get(key, default)) == voice

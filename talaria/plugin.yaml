@@ -16,7 +16,7 @@ description: >-
   desktop driver on Windows and Linux when it is missing); it changes no other Hermes setting.
 author: Otsoa Dubief
 license: AGPL-3.0-only
-requires_hermes: ">=1.0.7"
+requires_hermes: ">=1.0.8"
 requires_auth: [nous]
 optional_env: [VOICE_TOOLS_OPENAI_KEY, OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY, GEMINI_LIVE_API_KEY]
 tags: [computer-use, voice, desktop, macos, windows, linux, automation]

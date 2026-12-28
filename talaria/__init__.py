@@ -28,7 +28,7 @@ from typing import Any, Callable, Optional
 from . import brain, commands, connector_policy, conversation
 from .batch import run_batch
 from .context import BEHIND, NO_SCREEN, build_context
-from .safety import Policy, off_limits
+from .safety import INPUT_ACTIONS, Policy, off_limits
 from .errand import run_errand
 from .i18n import tr
 from .schemas import TALARIA_DO, batch_schema
@@ -231,7 +231,8 @@ class Talaria:
                 return None
             screen = state.screen
             typed = state.typed if state.typed_in == (screen.app, screen.title) else ""
-            if tool_name == "computer_use" and verdict.about not in ("pay", "delete", "allow") and not typed and not conversation.writes(args):
+            known = (typed or conversation.writes(args, screen)) and not state.pasted and not conversation.pastes(args, screen)
+            if tool_name == "computer_use" and verdict.about not in ("pay", "delete", "allow") and not known:
                 return {"action": "approve", "rule_key": f"talaria:once:{uuid.uuid4().hex}",
                         "message": verdict.message + " Talaria does not know what text may leave with it, so this yes is only for this once."}
             return {"action": "approve", "message": verdict[1], "rule_key": self._confirm_key(args, screen, typed)}
@@ -250,11 +251,13 @@ class Talaria:
             return
         args = args if isinstance(args, dict) else {}
         state = self.tracker.get(session_key({"task_id": task_id, **kwargs}))
-        if conversation.writes(args):
+        if conversation.writes(args, state.screen):
+            state.typed_in, state.pasted = (state.screen.app, state.screen.title), state.pasted or conversation.pastes(args, state.screen)
             state.typed += json.dumps(args, sort_keys=True, default=str)
-            state.typed_in = (state.screen.app, state.screen.title)
         elif state.typed and conversation.sends(args, state.screen) and conversation.done(result):
-            state.typed = ""
+            state.typed, state.pasted = "", False
+        elif state.typed and any(action in INPUT_ACTIONS for action, _ in conversation.each(args)):   # a key may erase of it, a click put the rest elsewhere
+            state.typed += json.dumps(args, sort_keys=True, default=str)
         if args.get("action") == "capture" or args.get("capture_after"):
             self.tracker.record_capture(session_key({"task_id": task_id, **kwargs}), result,
                                         device=str(args.get("device") or ""))

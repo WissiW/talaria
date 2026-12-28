@@ -837,7 +837,7 @@ class Session {
     if (errand.done) {
       out.text = errand.text
       if (errand.failed) out.failed = true
-      if (errand.unanswered) out.ended = true  // it needed a yes nobody gave
+      if (errand.unanswered) out.ended = true  // not done: its text says why
       delete this.errands[id]
     }
     return out
@@ -1017,7 +1017,7 @@ class Session {
       case 'countdown': {
         if (!this.active) break  // on its way when the user stopped
         const total = Number(message.seconds) || 3
-        const c = this.countdown = { text: String(message.text || ''), aloud: String(message.reads || ''), left: total, total, said: '', long: Boolean(message.long) }
+        const c = this.countdown = { text: String(message.text || ''), aloud: String(message.reads || ''), left: total, total, said: '' }
         c.about = String(message.about || c.text)  // of a message that leaves, not its own words nor its title: « Oui, mardi » corrects it
         if (message.ask) Object.assign(c, { ask: message.ask, kind: String(message.kind || ''), to: String(message.to || ''), control: String(message.control || ''), at: this.clock(), from: this.clock(), answer: '', voiced: '', readAt: 0 })
         this.mode = 'confirm'
@@ -1212,8 +1212,8 @@ class Session {
   }
 
   shownCountdown () {
-    const { text, left, total, ask, control, long } = this.countdown
-    return { text, left, total, ...(long ? { long } : {}), ...(ask ? { ask, control, yes: L('yes'), no: L('no') } : {}) }
+    const { text, left, total, ask, control } = this.countdown, long = (text + control).length > 80 || /\n/.test(control)   // the window grows
+    return { text, left, total, ...(ask ? { ask, control, ...(long ? { long } : {}), yes: L('yes'), no: L('no') } : {}) }
   }
 
   /** 'sphere' when the session listens and there is nothing left to read; 'open' otherwise. */

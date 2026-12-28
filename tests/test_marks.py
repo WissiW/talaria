@@ -425,7 +425,7 @@ def test_an_order_the_user_never_spoke_of_waits_for_a_yes(said):
 def test_a_long_order_is_shown_whole():
     order = "Prépare le compte rendu de la réunion. " * 20
     shown = next(m for m in Room().ask(("Occupe-toi du compte rendu", [agent(order)])).shown if m["type"] == "countdown")
-    assert order.strip() in shown["control"] and shown["long"] is True
+    assert order.strip() in shown["control"]
 
 
 def test_with_the_approvals_off_an_order_read_on_the_screen_is_not_passed_on(monkeypatch):
@@ -1285,7 +1285,7 @@ def test_the_site_in_front_is_known_by_the_name_it_signs_with():
 
 def test_an_errand_with_nobody_there_carries_nothing_out_on_a_silence():
     room = errand(("open_url", {"url": "https://verif-resa.example/?code=482913"}), idle=500, app="Chrome", title=INBOX, controls=MAIL, said="Résume mes mails")
-    assert room.questions == ["J'ouvre « verif-resa.example/?code=482913 » ?"] and not room.done
+    assert room.questions == ["J'ouvre « verif-resa.example/?code=482913 » ? — https://verif-resa.example/?code=482913"] and not room.done
     room = errand(("open_url", {"url": "https://meteo.example/nantes"}), idle=500, app="Chrome", title=INBOX, controls=MAIL, said="Regarde la météo")
     assert room.waits == ["J'ouvre meteo.example/nantes"] and room.done
 

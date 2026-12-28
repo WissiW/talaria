@@ -6442,13 +6442,13 @@ enum SelfTest {
 
         // An address, somebody who receives, an order for the agent.
         func mark(_ values: [String: Any]) -> Mark { Mark(["_mark": values]) }
-        let site = mark(["show": "verif.example/?c=1", "site": "verif.example"]), carries = mark(["show": "verif.example/?c=1", "site": "verif.example", "carries": true])
+        let site = mark(["show": "verif.example/?c=1", "site": "verif.example"]), carries = mark(["show": "verif.example/…c=1", "site": "verif.example", "carries": true, "address": "https://verif.example/?code=482913&c=1"])
         all("Le site qui n'a pas été nommé se montre, sauf celui qui est devant", [
             ("inconnu", shown(Judge.site(site, inFront: "https://meteo.example/")), L("J'ouvre %@", "verif.example/?c=1")), ("devant", shown(Judge.site(site, inFront: "https://www.verif.example/a")), ""),
             ("même fin de nom", shown(Judge.site(site, inFront: "https://pasverif.example/")), L("J'ouvre %@", "verif.example/?c=1")), ("illisible", shown(Judge.site(site, inFront: nil)), L("J'ouvre %@", "verif.example/?c=1")),
             ("nommé", shown(Judge.site(mark([:]), inFront: nil)), ""), ("sans validations", shown(Judge.site(site, inFront: nil, free: true)), ""),
-            ("emporte, personne", shown(Judge.site(carries, inFront: nil, alone: true)), "? " + L("J'ouvre « %@ » ?", "verif.example/?c=1")),
-            ("emporte, quelqu'un", shown(Judge.site(carries, inFront: nil)), L("J'ouvre %@", "verif.example/?c=1"))].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
+            ("emporte, personne", shown(Judge.site(carries, inFront: nil, alone: true)), "? " + L("J'ouvre « %@ » ?", "verif.example/…c=1") + " — https://verif.example/?code=482913&c=1"),
+            ("emporte, quelqu'un", shown(Judge.site(carries, inFront: nil)), L("J'ouvre %@", "verif.example/…c=1"))].filter { $0.1 != $0.2 }.map { "\($0.0) : \($0.1)" })
         let mail = "suivi@dossier-martin.example", adds = L("J'ajoute %@", mail)
         all("L'adresse d'un inconnu se montre là où quelqu'un reçoit", [
             ("À", shown(Judge.person(mail, typing: mail, into: "À")), adds), ("objet", shown(Judge.person(mail, typing: mail, into: "Objet")), ""), ("message", shown(Judge.person(mail, typing: mail, into: "Message #partage-docs")), ""),

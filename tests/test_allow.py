@@ -441,7 +441,7 @@ def test_a_long_sentence_is_shown_whole():
     long = "« Zoom » souhaite accéder aux fichiers de votre dossier Documents, et de tous les dossiers qu'il contient."
     desk = Desk([(1, "Text", long, BIN), *MICRO[1:]], app="Alerte", title="", answer="yes")
     desk.run(CLICK)
-    assert desk.questions[0]["text"] == long + " J'autorise ?" and desk.questions[0]["long"]
+    assert desk.questions[0]["text"] == long + " J'autorise ?"
 
 
 # ── Hermes's own computer_use, which reads no window ─────────────────────────

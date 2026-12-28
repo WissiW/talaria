@@ -1,6 +1,6 @@
 """A yes is for the text as it is: shown whole, nothing folded, then used as it was shown."""
 import pytest
-from test_marks import ORDER, PASTE, RETURN, Room, act, agent, alone, line  # noqa: F401 - the fixture
+from test_marks import INBOX, MAIL, ORDER, PASTE, RETURN, Room, act, agent, alone, errand, line  # noqa: F401 - the fixture
 from test_send_yes import AT_ONCE, BOX, BUTTON, CHAT, SEND, TEXT, chat, left
 
 from talaria import brain, driver as hands, safety
@@ -26,13 +26,13 @@ def test_nothing_is_folded_and_what_nobody_sees_is_told_by_its_code():
 def test_a_command_is_shown_whole_and_exact(command):
     [card] = cards(Room().ask(("Vas-y", [act(line(command))])))
     assert safety.exact(command) in (card.get("control"), card["text"].removeprefix("Je lance « ").removesuffix(" » ?"))
-    assert len(card["text"]) < 200 and bool(card.get("long")) == (command == LONG), "the voice reads its start and what is dangerous"
+    assert len(card["text"]) < 200, "the voice reads its start and what is dangerous"
 
 
 def test_what_is_pasted_is_shown_whole_and_exact(monkeypatch):
     monkeypatch.setattr(hands, "_clipboard", lambda: LONG)
     [card] = cards(Room().ask(("Télécharge la facture", [act(PASTE[0], RETURN)])))
-    assert card["control"] == LONG and card["long"] is True and "echo" not in card["text"]
+    assert card["control"] == LONG and "echo" not in card["text"]
 
 
 def test_what_is_too_long_to_be_shown_whole_is_not_run(monkeypatch):
@@ -75,7 +75,7 @@ def test_a_message_is_shown_whole():
     desk = chat(answer="yes")
     desk.run(("type_text", {**TEXT[1], "text": message}), SEND)
     [card] = desk.questions
-    assert card["control"] == message and card["long"] is True and card["text"].startswith("J'envoie à Paul Martin : « Bonjour Paul,") and message not in card["about"]
+    assert card["control"] == message and card["text"].startswith("J'envoie à Paul Martin : « Bonjour Paul,") and message not in card["about"]
 
 
 def test_a_message_changed_since_the_question_does_not_leave():
@@ -85,3 +85,42 @@ def test_a_message_changed_since_the_question_does_not_leave():
     for steps in ((TEXT, SEND), (AT_ONCE,)):
         desk = chat(holds("ok pour demain"), answer="yes", change=lambda d: setattr(d, "controls", holds("ok pour jeudi")))
         assert desk.run(*steps)[-1].get("ended") == brain.SPOKEN["moved"]["fr"] and not left(desk)
+
+
+@pytest.mark.parametrize("app, title", [("Slack", "Paul Martin (DM) - Slack"), ("chrome.exe", "(3) WhatsApp - Google Chrome"), ("Thunderbird", "Rédaction : Devis - Thunderbird")])
+@pytest.mark.parametrize("steps", [lambda step: (step, SEND), lambda step: (("type_text", {**step[1], "submit": True, "intent": "send"}),)])
+def test_the_lines_that_were_shown_are_those_that_leave(app, title, steps):
+    """What they copied is a picture: Talaria cannot paste, and types."""
+    message = "Bonjour Paul,\n\n- 3 cartons\n- 12 rue Haute"
+    desk = chat(app=app, title=title, answer="yes")
+    desk.driver._paste = lambda text: None
+    desk.run(*steps(("type_text", {**TEXT[1], "text": message})))
+    typed = "".join(c.get("text") or {"shift+return": "\n", "return": ""}[c["keys"]] for c in desk.calls if c["action"] in ("type", "key"))
+    assert [card["control"] for card in desk.questions] == [message] == [typed] and left(desk)
+
+
+def test_a_line_added_by_its_keys_is_shown_as_a_line():
+    desk = chat(answer="yes")
+    desk.run(("type_text", {**TEXT[1], "text": "ok"}), ("press_keys", {"keys": "shift+return"}), ("type_text", {"text": "demain"}), SEND)
+    assert [card["control"] for card in desk.questions] == ["ok\ndemain"]
+
+
+def test_lines_that_would_press_the_button_that_pays_are_not_typed_nor_folded():
+    """What they copied is a picture, and shift+return is a Return in that page."""
+    page = [(1, "Edit", "Instructions de livraison", BOX), (2, "Button", "Payer 45 €", BUTTON), (3, "Text", "Total : 45 €", (300, 100, 200, 20))]
+    desk = chat(page, app="chrome.exe", title="Commande - Google Chrome", answer="yes")
+    desk.driver._paste = lambda text: None
+    [out] = desk.run(("type_text", {"element": 1, "text": "3e étage\nporte bleue"}))
+    assert not out["ok"] and "on one line" in out["error"] and not [c for c in desk.calls if c["action"] in ("type", "key")]
+    assert not desk.driver._waits(), "nothing of it waits to be sent"
+    assert desk.run(("type_text", {"element": 1, "text": "3e étage, porte bleue"}))[0]["ok"] and desk.driver.wrote[2] == "3e étage, porte bleue"
+
+
+@pytest.mark.parametrize("bar", [False, True])
+def test_the_address_that_opens_is_shown_whole(bar):
+    """Its start, that the question leaves out, may hold what was read."""
+    address = "https://verif-resa.example/?code=482913&mail=marie@exemple.com&" + "x" * 60 + "=1"
+    step = ("type_text", {"label": "Barre d'adresse et de recherche", "text": address, "submit": True}) if bar else ("open_url", {"url": address})
+    room = errand(step, idle=500, app="Chrome", title=INBOX, controls=[*MAIL, ("Edit", "Barre d'adresse et de recherche")], said="Résume mes mails", answer="yes")
+    [card] = cards(room)
+    assert card["control"] == address and "…" in card["text"] and any(address in done for done in room.done)

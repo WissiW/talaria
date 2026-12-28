@@ -1228,7 +1228,7 @@ def _shows(url: str, free: bool, said: str, seen: str, front: tuple[str, str], k
     if free or _AT_HOME_RE.match(host) or _SEARCH_RE.match(address) or _site_named(host, tail, said, seen):
         return {}
     return {"show": _shown_address(host, tail), **({} if _ANYBODY_S_RE.match(address) else {"site": _site(host)}),
-            **({"carries": True} if slips_out(url, said, seen, front) else {})}
+            **({"carries": True, "address": url} if slips_out(url, said, seen, front) else {})}
 
 
 def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optional[str] = None, line: Iterable[str] = (), field: str = "", known: str = "",
@@ -1240,7 +1240,7 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
     "from": "user", that text stands as it is in what they said; "screen", it was read there and they did not say it; absent, the model wrote it.
     "to": e-mail addresses in it that they neither said nor have in their notes (``known``); "agent": they spoke of theirs.
     "asked": they asked for that very thing: a paste, Return, or their agent. "show": the address of a site they did not
-    name, to be shown a few seconds unless "site" is the one in front; "carries": something read would leave with it."""
+    name, to be shown a few seconds unless "site" is the one in front; "carries": something read would leave with it, whose whole "address" a yes is asked for."""
     agent: dict[str, Any] = {"agent": True} if offered or _AGENT_RE.search(_plain(said)) else {}
     if name == "type_text":
         text = str(args.get("text") or "")
@@ -1261,7 +1261,7 @@ def mark(name: str, args: dict[str, Any], *, said: str, seen: str, asks: Optiona
         url = str(args.get("url") or "").strip()
         if re.match(r"(?i)(?:ms-settings|x-apple\.\S*):", url):   # the system's own settings
             return {}
-        return _shows(url, bool(_LINK_ASKED_RE.search(_plain(said))) and _written(*_address(url), seen), said, seen, front, known)
+        return _shows(plain_address(url), bool(_LINK_ASKED_RE.search(_plain(said))) and _written(*_address(url), seen), said, seen, front, known)
     if name == "ask_agent":
         return {**({"asked": True} if agent else {}),
                 **({"from": "screen"} if _read(str(args.get("task") or ""), said, seen) else {})}

@@ -1701,12 +1701,12 @@ class Driver:
         self._yes = question
 
     def _count(self, what: str, seconds: float, cancelled: Callable[[], bool], ask: int = 0, control: str = "",
-               kind: str = "", long: bool = False, about: str = "", to: str = "") -> bool:
+               kind: str = "", about: str = "", to: str = "") -> bool:
         """Shown to the user for that long. Without `ask`, silence lets it go; with it, only a yes to that question does.
-        `long`: the capsule grows, to show it whole. `about`: the words of it that a yes may repeat, when not all of them; `to`: who gets it, whom « envoie-le à » may name.
+        `about`: the words of it that a yes may repeat, when not all of them; `to`: who gets it, whom « envoie-le à » may name.
         The voice is given `reads` when a number in it is covered: the person sees the whole of it."""
         self.show({"type": "countdown", **({"ask": ask} if ask else {}), "seconds": seconds, "text": what, **({"reads": reads} if (reads := cover(what)) != what else {}),
-                   **({"control": control} if control else {}), **({"kind": kind} if kind else {}), **({"long": True} if long else {}),
+                   **({"control": control} if control else {}), **({"kind": kind} if kind else {}),
                    **({"about": about} if about else {}), **({"to": to} if to else {})})
         left, before = seconds, self.clock()
         while left > 0:
@@ -1721,11 +1721,10 @@ class Driver:
             before = now
         return not ask
 
-    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], kind: str = "", long: bool = False, about: str = "", to: str = "") -> None:
+    def _ask(self, text: str, control: str, cancelled: Callable[[], bool], kind: str = "", about: str = "", to: str = "") -> None:
         """Comes back once the user has said yes. `kind`: a payment, a deletion, a send: « Supprime-le » is a yes to one only."""
         self._questions, self._yes = self._questions + 1, 0
-        long = long or len(control) > SHOWN_COMMAND or "\n" in control.strip()
-        if not self._count(text, ASK, cancelled, self._questions, control, kind, long, about, to):
+        if not self._count(text, ASK, cancelled, self._questions, control, kind, about, to):
             raise Ended("unsent" if kind == "send" and self.wrote[2] else "no_yes")
 
     def _refused(self, cu: dict[str, Any], policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
@@ -1841,7 +1840,7 @@ class Driver:
         before, under = self.screen, self._under(cu)
         self._access, self._going = needs == "allow", needs == "send"
         text, control = self._question_of_send(said[0], cu, under, what, called) if self._going else self._question(needs, cu, under, what, called)
-        self._ask(text, control, cancelled, needs, len(text) > 2 * SHOWN_NAME, *(said[1:] if self._going else ()))
+        self._ask(text, control, cancelled, needs, *(said[1:] if self._going else ()))
         self._find_again(before, under, cu, cancelled)
         return None
 
@@ -2081,7 +2080,7 @@ class Driver:
 
     def _order(self, order: str, cancelled: Callable[[], bool]) -> None:
         """What is handed to the user's agent, whole and exact: it never starts without a yes, whoever thought of it."""
-        self._ask(_say("ask_agent"), exact(order), cancelled, long=True)
+        self._ask(_say("ask_agent"), exact(order), cancelled)
         self._asked = "yes"
 
     def _hand_over(self, cancelled: Callable[[], bool]) -> None:
@@ -2276,7 +2275,7 @@ class Driver:
         if not show or self.approvals == "off" or self._asked or site and site_in_front(site, str(show).split("/")[0], self.screen.app, self.screen.title):
             return
         if mark.get("carries") and self._alone():   # it leaves with something that was read, and nobody is there to see it
-            self._agree_here(_say("ask_site", name=str(show)), cancelled)
+            self._agree_here(_say("ask_site", name=str(show)), cancelled, control=exact(str(mark.get("address") or "")))
         else:
             self._count(_say("open_site", name=str(show)), COUNTDOWN, cancelled)
             self._asked = "count"
@@ -2561,7 +2560,7 @@ class Driver:
                 if code:
                     self._ended()
                 self._write(re.split(r"[\r\n]", text)[-1] if code else text, whose, where, cancelled, ends=ran and (submit or not code), intent=intent, goes=goes)
-            self._writing = True
+            self._writing, was = True, (self.wrote, self._wrote_in, self._before)
             if text:
                 self._tabbed = tabbed
                 self._note(shown, self._box, field if not aimed or control is None else control.label, replaces or tabbed)
@@ -2573,12 +2572,13 @@ class Driver:
             self.typed.append(text)   # after any look the target needed: a look forgets what was typed before it
             # A line break typed is a Return, which sends in a chat: several lines go through the clipboard too.
             out = self._paste(text) if (args.get("paste") or lines) and not is_terminal(app) else None
-            if out is None and lines and (goes or self.policy.in_chat(app, title)):   # typed, on one line, that nothing sends
-                out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
-            elif out is None and lines and pays_here(self._window(), title, app):   # shift+return presses a button there
-                out = self.call({**cu, "text": re.sub(r"\s*[\r\n]\s*", " ", text).strip()})
-            elif out is None and lines and (where == "agent" or on_web(app, title) and not _WEB_SHEET_RE.search(title) or not where and not self._mail() and not is_document(app, title)):
-                out = self._type_lines(text)   # any site, any app may be a chat
+            if out is None and lines and pays_here(self._window(), title, app):   # shift+return presses a button there
+                self.wrote, self._wrote_in, self._before = was
+                return {"ok": False, "error": "Nothing was typed: these lines cannot be pasted now, and here a line break that is typed may press the button that pays. "
+                                              "Call again with the text on one line."}
+            if out is None and lines and (goes or self.policy.in_chat(app, title) or where == "agent" or on_web(app, title) and not _WEB_SHEET_RE.search(title)
+                                          or not where and not self._mail() and not is_document(app, title)):
+                out = self._type_lines(text)   # any site, any app may be a chat; what is typed is what was shown, never folded
             elif out is None:
                 out = self.call(cu)
             if _ok(out):
@@ -2650,7 +2650,7 @@ class Driver:
             self._tabbed = self._tabbed or combo in ("tab", "shift+tab")
             self._all = combo in ("ctrl+a", "cmd+a")
             if self._waits() and combo in ("backspace", "delete", "shift+return"):   # what waits there, as it is now
-                words = "" if selected else self.wrote[2] + " " if combo == "shift+return" else self.wrote[2][:-1] if combo == "backspace" else self.wrote[2]
+                words = "" if selected else self.wrote[2] + "\n" if combo == "shift+return" else self.wrote[2][:-1] if combo == "backspace" else self.wrote[2]
                 self.wrote = (*self.wrote[:2], words, self.wrote[3])
             if ends or combo in ("f2", "escape"):
                 self._writing = combo == "f2"   # renames a file

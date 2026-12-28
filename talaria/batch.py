@@ -175,7 +175,7 @@ def run_batch(
         if device and "device" not in step:
             step["device"] = device
         current = screen()
-        verdict = check(step, current, policy, typed or any(writes(earlier) for earlier in steps[:i - 1]))
+        verdict = check(step, current, policy, typed or any(writes(earlier, current) for earlier in steps[:i - 1]))
         if verdict is not None and (verdict.kind == "block" or not hooks_active):
             kind, message = verdict.kind, verdict.message
             reports.append({"step": i, "action": step["action"], "ok": False, "refused": kind, "error": message})

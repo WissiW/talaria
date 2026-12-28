@@ -176,8 +176,7 @@ function render () {
   setMicLabel(state.mic === false)
   if (state.brain && /^#[0-9a-f]{6}$/i.test(state.brain.color || '')) document.documentElement.style.setProperty('--accent', state.brain.color)
   if (state.countdown) {
-    const { ask, control, text, long } = state.countdown
-    confirmBox.toggleAttribute('data-long', Boolean(long))
+    const { ask, control, text } = state.countdown
     confirmBox.hidden = false
     const nextConfirm = tied(text) + (control ? ` — ${control}` : '')   // the control: to the letter
     if (confirmText.textContent !== nextConfirm) confirmText.textContent = nextConfirm

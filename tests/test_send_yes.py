@@ -178,7 +178,7 @@ def test_the_lines_of_a_message_are_never_typed_as_so_many_returns():
     desk = chat(FORM, app="Messagerie", title="Discussion")
     desk.driver._paste = lambda text: None   # the clipboard does not take it
     desk.run(("type_text", {"element": 1, "text": "Bonjour,\nà demain", "submit": True, "intent": "send"}))
-    assert desk.calls[-1] == {"action": "type", "text": "Bonjour, à demain"} and len(desk.questions) == 1
+    assert desk.calls[-3:] == [{"action": "type", "text": "Bonjour,"}, {"action": "key", "keys": "shift+return"}, {"action": "type", "text": "à demain"}] and len(desk.questions) == 1
 
 
 # ── What is not sent keeps its three seconds ─────────────────────────────────

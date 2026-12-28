@@ -77,11 +77,11 @@ def test_several_lines_are_pasted_never_typed_with_a_return_between_them(clipboa
 @pytest.mark.parametrize("app,title", [("WhatsApp.Root", ""), ("ms-teams.exe", "Chat | Paul | Microsoft Teams"),
                                        ("firefox", "(3) WhatsApp — Mozilla Firefox"), ("chrome", "Messagerie | LinkedIn - Google Chrome"),
                                        ("chrome", "general (Canal) - Atelier - Slack - Google Chrome")])
-def test_with_no_clipboard_a_chat_gets_one_line_that_nothing_sends(monkeypatch, app, title):
+def test_with_no_clipboard_a_chat_gets_its_lines_and_nothing_sends_them(monkeypatch, app, title):
     monkeypatch.setattr(module, "_copy", lambda text: False)
     d, calls, shown, _ = make(app, title, FIELD)
     assert run(d, ("type_text", {"text": CHAT}))[0]["ok"]
-    assert calls == [{"action": "type", "text": "Bonjour Paul, D'accord pour demain. Camille"}]
+    assert "".join(c.get("text") or {"shift+return": "\n"}[c["keys"]] for c in calls) == CHAT
 
 
 @pytest.mark.parametrize("title", ["Forum des brasseurs", "Rédaction - Gmail"])

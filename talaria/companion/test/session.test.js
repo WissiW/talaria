@@ -1773,11 +1773,6 @@ test('an errand is told apart from the user\'s own words, with how long nobody h
   assert.equal('errand' in r.sent.at(-1), false)
 })
 
-test('an order for the agent is shown whole: the capsule is told to grow', () => {
-  const { r } = asking({ read: false, extra: { control: 'Range les factures de décembre', long: true } })
-  assert.equal(r.session.snapshot().countdown.long, true)
-})
-
 test('the question is said by the voice, shown for a minute, and only a yes sends a yes', () => {
   const { r } = asking({ read: false, extra: { control: 'Supprimer' } })
   assert.deepEqual(r.spoken, [[DELETION, null]])
@@ -2189,7 +2184,18 @@ test('the capsule shows what a yes is asked for to the letter', () => {
   const page = capsulePage()
   page.give(r.session)
   assert.ok(page.document.getElementById('confirm-text').textContent.endsWith(` — ${control}`))
-  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'capsule.css'), 'utf8'), /\.confirm span \{[^}]*white-space: pre-wrap/)
+  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'capsule.css'), 'utf8')
+  assert.match(css, /\.confirm span \{[^}]*white-space: pre-wrap/)
+  const [, asked] = css.match(/\.confirm:has\(button:not\(\[hidden\]\)\) span \{([^}]*)\}/)
+  assert.match(asked, /display: block; .*overflow-y: auto/, 'whatever its length: nothing of it is cut beside the buttons')
+})
+
+test('the capsule grows for a question that takes more than its few lines, message included', () => {
+  const grows = (text, control) => asking({ read: false, text, extra: { control } }).r.session.snapshot().countdown.long
+  const message = 'Salut Marc, je serai en retard de dix minutes pour la réunion de demain matin'
+  assert.equal(grows("J'envoie à Marc : « Salut Marc, je serai en retard de dix minutes pour la… » ?", message), true)
+  assert.equal(grows('Je confie ça à ton agent ?', 'a\nb\nc'), true)
+  assert.equal(grows('Je supprime « Rapport.pdf » ?', ''), undefined)
 })
 
 test('words typed in the capsule say which question was up when they were begun', () => {

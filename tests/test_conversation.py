@@ -215,6 +215,45 @@ def test_an_always_on_a_send_is_for_that_text_only():
     assert len({known["rule_key"], *(other["rule_key"] for other in others)}) == 6
 
 
+PASTES = [{"action": "key", "keys": keys} for keys in ("ctrl+v", "cmd+v", "Cmd+Shift+V", "shift+insert")] + [{"action": "click", "element": 2}]
+
+
+def after(*steps, at_once=False):
+    """What clicking « Envoyer » asks once these steps are done, each by itself or all in one call."""
+    plugin = plugin_seeing()
+    plugin.tracker.get("a").screen = seen("Envoyer", ("menu", "Coller"), app="Mail", title="Paul")
+    if at_once:
+        return plugin.pre_tool_call("computer_use", {"action": "run_steps", "steps": [*steps, CLICK]}, session_id="a")
+    for step in steps:
+        plugin.post_tool_call("computer_use", step, json.dumps({"ok": True}), session_id="a")
+    return plugin.pre_tool_call("computer_use", CLICK, session_id="a")
+
+
+@pytest.mark.parametrize("at_once", [False, True])
+@pytest.mark.parametrize("paste", PASTES)
+def test_a_yes_to_a_text_with_something_pasted_in_it_is_for_this_once(paste, at_once):
+    hello = {"action": "type", "text": "Bonjour, voici le code : "}
+    one, two = (after(hello, paste, at_once=at_once) for _ in range(2))
+    assert one["rule_key"] != two["rule_key"] and "only for this once" in one["message"]
+
+
+def test_a_yes_is_for_the_text_as_the_keys_left_it():
+    hello = {"action": "type", "text": "Bonjour"}
+    left = [after(hello), after(hello, {"action": "key", "keys": "backspace"}), after(hello, {"action": "key", "keys": "ctrl+z"}), after(hello, {"action": "key", "keys": "s"}),
+            after(hello, {"action": "run_steps", "steps": [{"action": "key", "keys": "backspace"}]})]
+    assert len({asked["rule_key"] for asked in left}) == 5 and all("only for this once" not in asked["message"] for asked in left)
+    assert after(hello, {"action": "key", "keys": "s"})["rule_key"] == left[3]["rule_key"]
+
+
+@pytest.mark.parametrize("step", [*PASTES, {"action": "key", "keys": "o"}])
+def test_what_a_key_or_a_paste_wrote_waits_to_be_sent_too(step):
+    plugin = plugin_seeing()
+    plugin.tracker.get("a").screen = seen("Répondre", ("menu", "Coller"))
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a") is None
+    plugin.post_tool_call("computer_use", step, json.dumps({"ok": True}), session_id="a")
+    assert plugin.pre_tool_call("computer_use", CLICK, session_id="a")["action"] == "approve"
+
+
 def test_a_yes_to_a_text_nobody_knows_is_for_this_once():
     """Written by the user, or typed in another window: nothing tells what leaves."""
     plugin = plugin_seeing()

@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any, Iterable, NamedTuple, Optional
 
+from .driver import _PASTE_RE
 from .safety import (CLICK_ACTIONS, Policy, amounts, canon_keys, cover, declared, dialog_asks, for_good, is_bin, pays_here, plain, pressed_keys, presses,
                      sends_out, small_window, way_out, yes_for)
 from .tracker import ScreenState
@@ -13,6 +14,7 @@ from .tracker import ScreenState
 Named = tuple[str, str]   # a control's kind, its name
 _READS_ONLY = ("shot()", "refresh()")   # the two programs that only look, as Hermes tells them apart
 _BUTTONS = ("bouton", "lien", "contrôle")
+_PASTE_KEYS_RE = re.compile(r"\b(?:ctrl|cmd)\+(?:shift\+)?v$|\bshift\+insert$")
 _REACH = 6   # controls: how far a question's buttons stand from it
 # A dialog's button that lets things be, where its words speak of deleting. The others press on, whatever they are called.
 _KEEPS_RE = re.compile(r"(?:keep|go back|back|save|garder|conserver|enregistrer|retour|behalten|speichern|sichern|zuruck|volver|conservar|guardar|x)\b")
@@ -25,10 +27,24 @@ class Asked(NamedTuple):
     label: str = ""   # of the control it is about
 
 
-def writes(args: dict[str, Any]) -> bool:
-    """It types something, that a button may send afterwards."""
-    steps = args.get("steps") if args.get("action") == "run_steps" else None
-    return args.get("action") in ("type", "set_value") or isinstance(steps, list) and any(isinstance(step, dict) and writes(step) for step in steps)
+def each(args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The steps of one call, each with its action as Hermes reads it."""
+    action, steps = str(args.get("action") or "").strip().lower(), args.get("steps")
+    if action != "run_steps":
+        return [(action, args)]
+    return [one for step in (steps if isinstance(steps, list) else []) if isinstance(step, dict) for one in each(step)]
+
+
+def pastes(args: dict[str, Any], screen: ScreenState) -> bool:
+    """It puts in what was copied, that nobody has read here: by its keys, or by a menu's « Coller »."""
+    return any(action == "key" and _PASTE_KEYS_RE.search(canon_keys(str(step.get("keys") or ""))) is not None
+               or action in CLICK_ACTIONS and any(_PASTE_RE.search(plain(label)) for _, label in _under(step, screen) or []) for action, step in each(args))
+
+
+def writes(args: dict[str, Any], screen: ScreenState) -> bool:
+    """It puts a text in, that a button may send afterwards."""
+    return pastes(args, screen) or any(action in ("type", "set_value") or action == "key" and len(canon_keys(str(step.get("keys") or ""))) == 1
+                                       for action, step in each(args))
 
 
 def sends(args: dict[str, Any], screen: ScreenState) -> bool:
@@ -77,7 +93,7 @@ def _steps(steps: Any, screen: ScreenState, policy: Policy, typed: Any) -> Optio
             if first is not None:
                 return Asked("several", "Talaria: more than one of these steps needs the user's yes. Nothing was done. Do them one at a time, each in its own computer_use call.")
             first = said
-        typed = typed or writes(step)
+        typed = typed or writes(step, screen)
     return first
 
 

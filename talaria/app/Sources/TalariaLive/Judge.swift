@@ -52,13 +52,13 @@ struct Rules {
 /// What the brain alone knows of a gesture (safety.mark).
 struct Mark {
     let from: Judge.Whose          // of what is typed, or asked of the agent: the user said it, the screen wrote it, or neither
-    let to, show, site: String     // strangers' e-mail addresses; an address to be shown, and its site
+    let to, show, site, address: String     // strangers' e-mail addresses; an address to be shown, and its site; the whole of it, when a yes is asked for
     let asked, carries, agent: Bool   // they asked for that very thing; something that was read leaves with the address; they spoke of their agent
 
     init(_ args: [String: Any]) {
         let mark = args["_mark"] as? [String: Any] ?? [:], text = { (key: String) in mark[key] as? String ?? "" }
         from = Judge.Whose(rawValue: text("from")) ?? .model
-        (to, show, site) = (text("to"), text("show"), text("site"))
+        (to, show, site, address) = (text("to"), text("show"), text("site"), text("address"))
         (asked, carries, agent) = (mark["asked"] as? Bool ?? false, mark["carries"] as? Bool ?? false, mark["agent"] as? Bool ?? false)
     }
 }
@@ -426,7 +426,7 @@ enum Judge {
         guard !mark.show.isEmpty, !free else { return .allow }
         if !mark.site.isEmpty, let host = URL(string: page ?? "")?.host?.lowercased(), host == mark.site || host.hasSuffix("." + mark.site) { return .allow }
         // It leaves with something that was read, and nobody is there to see it.
-        return mark.carries && alone ? .ask(L("J'ouvre « %@ » ?", shown(mark.show)), control: "", kind: "") : .confirm(L("J'ouvre %@", shown(mark.show)))
+        return mark.carries && alone ? .ask(L("J'ouvre « %@ » ?", shown(mark.show)), control: exact(mark.address), kind: "") : .confirm(L("J'ouvre %@", shown(mark.show)))
     }
 
     /// Strangers' addresses (`mark.to`), before they go in the field of those who receive; or in one with no name to tell (`fields`: the

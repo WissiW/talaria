@@ -67,7 +67,8 @@ class ScreenState:
 class SessionState:
     live: Optional[bool] = None          # None = follow the always_on setting
     guided: bool = False
-    typed: str = ""                      # the calls that typed something since the last send: it may still be there
+    typed: str = ""                      # the calls since something was typed, up to its send: it may still be there
+    pasted: bool = False                 # something copied is in it, that nobody has read
     typed_in: tuple[str, str] = ("", "")   # the window it was last typed in
     behind: bool = False                 # called with the key held down: the user has not given it their screen
     screen: ScreenState = field(default_factory=ScreenState)

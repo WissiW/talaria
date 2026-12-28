@@ -21,8 +21,9 @@ final class SessionController {
     }
 
     private let live = GeminiLive()
-    // GPT-Live engine (the default, on the Hermes subscription): the voice, and Hermes's brain process.
-    private let voice = GPTLive()
+    // With any other voice, Hermes's brain process does the work: GPT-Live (on the Hermes subscription), or one turn after another.
+    private let gpt = GPTLive(), turns = Turns()
+    private var voice: Voice { engine == "turns" ? turns : gpt }
     /// Asked from every queue, and another one takes its place when it is left to the agent it called (endGPT).
     private var brain: BrainProcess {
         get { brainLock.lock(); defer { brainLock.unlock() }; return currentBrain }
@@ -33,6 +34,7 @@ final class SessionController {
     var agenda = Agenda()   // the self-test gives it a stand-in calendar
     @Locked private var engine = "gemini"   // asked on every thread
     private var called = false   // the brain has a voice session open, or is opening it
+    private var tokens = 0       // times it was asked which voice it is now
     private let talk = NSLock()
     private var utterance = "" { didSet { if !utterance.hasPrefix(oldValue) { (judged, ownFrom) = (0, 0) } } }
     // Small talk while a task runs stays there for the voice, but is not the beginning of what comes next: how much of it was judged
@@ -82,7 +84,7 @@ final class SessionController {
     private var freshAsked = 0              // sessions whose brain was asked to go on with a new mind
     private var freshWaits = false          // it has not answered yet
     private var pendingOffer: String?
-    private var useGPT: Bool { engine == "gpt-live" }
+    private var useGPT: Bool { engine != "gemini" }   // the brain does the work, whoever speaks
     private let audio = AudioIO()
     private let screen = ScreenStreamer()
     private let actuator = Actuator()
@@ -202,10 +204,10 @@ final class SessionController {
     private var hushed = false { didSet { if hushed != oldValue { heeds() } } }
     private func heeds() {
         audio.muted = !micOn || hushed
-        voice.setMuted(!micOn || hushed)
+        for voice in [gpt, turns] as [Voice] { voice.setMuted(!micOn || hushed) }
         // Nor is it heard: the key's microphone would take its words for theirs.
         audio.silent = hushed
-        voice.setSilent(hushed)
+        for voice in [gpt, turns] as [Voice] { voice.setSilent(hushed) }
     }
     /// They speak to the top, or what they said there is being written. Main thread; read by what counts the seconds.
     var behindListens = false { didSet { if behindListens { talk.lock(); movedOn = Date(); talk.unlock() } } }
@@ -218,7 +220,7 @@ final class SessionController {
         guard on || hushed else { return }
         if on { marks.clear() }
         hushed = on
-        if shown, phase == .live, !written, !quiet { pill.setMic(on: micOn && !on); rest() }
+        if shown, phase == .live, !written, !quiet { pill.setMic(on: micOn && !on && !rests); rest() }
     }
     private var speaking = false
     private var mediaRunning = false
@@ -305,7 +307,8 @@ final class SessionController {
     func testApprovals() -> String { approvals }
     func testTicket(_ answer: String) { if case .success(let ticket) = HermesBridge.read(answer) { apply(ticket) } }
     func testKept(_ answer: [String: Any]) { kept(answer) }
-    var testCall: GPTLive { voice }
+    var testCall: GPTLive { gpt }
+    var testTurns: Turns { turns }
     var testRules: Bool { !voice.instructions.isEmpty }
     var testReady: Bool { talk.lock(); defer { talk.unlock() }; return brainInfo != nil }
     func testVoiceBack() { voiceTrying = true; voice.onReady?() }
@@ -361,6 +364,7 @@ final class SessionController {
             Trace.log("CONNEXION : à l'écoute \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms après l'appui")
             chime()
         }
+        if engine == "turns" { return }   // that sound is enough: they speak first
         talk.lock(); let talking = Date().timeIntervalSince(micLoudAt) < 1; talk.unlock()
         if talking {
             if !note.isEmpty { pill.appendTalaria(note) }
@@ -375,13 +379,14 @@ final class SessionController {
     /// The voice cannot be there: requests are typed and answers read. The microphone button tries the voice again.
     private var written = false      // main thread
     private var voiceTrying = false  // main thread; from the call until the voice is there, or given up
+    private var rests = false        // main thread; one turn after another, and nobody spoke: the microphone waits for its button
     /// Someone listens: the microphone is on, in a session that has a voice.
-    private var listens: Bool { micOn && !hushed && !written && !quiet }
+    private var listens: Bool { micOn && !hushed && !written && !quiet && !rests }
     private func rest() { pill.setState(listens ? L("À l'écoute") : L("Micro coupé")) }
 
     /// A network that lets no call through, no microphone, the voice's quota used up: the session goes on in writing
-    /// when the brain is there, else it ends on that error.
-    private func voiceFailed(_ reason: String, quota: Bool = false) {
+    /// when the brain is there, else it ends on that error. `invites`: the reason already says to write.
+    private func voiceFailed(_ reason: String, quota: Bool = false, invites: Bool = false) {
         DispatchQueue.main.async {
             guard !self.stopRequested, self.phase != .idle, !self.written || self.voiceTrying else { return }
             let again = self.written  // the microphone button tried once more
@@ -402,7 +407,7 @@ final class SessionController {
             if self.phase == .connecting { self.goLive() }
             self.pill.setMic(on: false)
             self.rest()
-            self.pill.appendTalaria(reason + (again ? "" : " " + L("En attendant, écris-moi ta demande.")) + " ")
+            self.pill.appendTalaria(reason + (again || invites ? "" : " " + L("En attendant, écris-moi ta demande.")) + " ")
             self.pill.write(takeKeys: waiting)
         }
     }
@@ -433,8 +438,13 @@ final class SessionController {
 
     /// The call goes out to Hermes: a voice that can come is there within 2 or 3 s.
     private func offer(_ sdp: String) {
-        called = true
-        brain.send(["type": "rtc", "sdp": sdp, "rules": true])   // `instructions` and `rtc_close`: without them it opens nothing on Nous
+        if engine == "turns" {   // nothing to open: only whether it is still this voice
+            tokens += 1
+            brain.send(["type": "token", "id": "token-\(tokens)"])
+        } else {
+            called = true
+            brain.send(["type": "rtc", "sdp": sdp, "rules": true])   // `instructions` and `rtc_close`: without them it opens nothing on Nous
+        }
         DispatchQueue.main.async { self.giveUpVoice(after: 10) }
     }
 
@@ -464,17 +474,17 @@ final class SessionController {
             pill.show()
             overlay.show()
             pill.setState(L("Connexion…"))
-            written = false
+            (written, rests) = (false, false)
             pill.setMic(on: micOn)
             welcome()
         }
         DispatchQueue.global(qos: .userInitiated).async {
             // A brain already warmed up knows the engine and the rails: no Hermes start-up to wait for.
             self.talk.lock(); let info = self.brainInfo; self.talk.unlock()
-            if resume == nil, let info, (info["engine"] as? String) == "gpt-live", self.brain.isRunning {
+            if resume == nil, let info, let known = info["engine"] as? String, known != "gemini", self.brain.isRunning {
                 Settings.shared.applyGuard(info["guard"] as? [String: Any])
-                self.engine = "gpt-live"
-                Activity.main { $0.model = "gpt-live" }
+                self.engine = known
+                Activity.main { $0.model = known }
                 self.startGPT()
                 return
             }
@@ -489,7 +499,7 @@ final class SessionController {
                 self.engine = ticket.engine
                 let model = ticket.model
                 Activity.main { $0.model = model }
-                if ticket.engine == "gpt-live" {
+                if ticket.engine != "gemini" {
                     self.startGPT()
                 } else {
                     self.live.connect(ticket: ticket)
@@ -821,9 +831,11 @@ final class SessionController {
             callVoice()
             return
         }
-        micOn.toggle()
+        voice.cut()
+        if rests { rests = false } else { micOn.toggle() }
         pill.setMic(on: micOn)
         if phase == .live { rest() }
+        if micOn { voice.listen() }
     }
 
     /// A request typed on the Talaria page in Hermes: as if typed in the capsule.
@@ -900,6 +912,7 @@ final class SessionController {
 
     /// Cancels what is running or about to run; the session goes on.
     func cancelCurrent() {
+        voice.cut()
         talk.lock(); gesture?.cut = false; let kept = question?.kept ?? false; talk.unlock()
         cancelAll()
         dropChoices()
@@ -1159,7 +1172,7 @@ final class SessionController {
         let parts = value.split(separator: " ", maxSplits: 1).map(String.init)
         let arguments: [String]
         switch which {
-        case "voice" where ["gpt-live", "gemini"].contains(value): arguments = ["--voice", value]
+        case "voice" where ["turns", "gpt-live", "gemini"].contains(value): arguments = ["--voice", value]
         case "brain" where parts.count == 2 && !parts[0].hasPrefix("-"): arguments = ["--provider=" + parts[0], "--model=" + parts[1]]
         case "effort" where ["default", "none", "minimal", "low", "medium", "high", "xhigh"].contains(value): arguments = ["--effort", value]
         case "journal" where ["on", "one", "off"].contains(value): arguments = ["--journal", value]
@@ -1286,6 +1299,32 @@ final class SessionController {
     private func wireGPT() {
         guard !gptWired else { return }
         gptWired = true
+        wire(gpt)
+        wire(turns)
+        turns.send = { [weak self] in self?.brain.send($0) }
+        turns.yours = { [weak self] in self?.yours() }
+        turns.onTurn = { [weak self] now in
+            guard let self else { return }
+            self.rests = now == .rests
+            if now == .listens { Activity.main { $0.actedAt = Date() } }
+            guard self.phase == .live, !self.stopRequested, !self.written, !self.quiet, !self.hushed else { return }
+            self.pill.setMic(on: self.micOn && !self.rests)
+            self.talk.lock(); let idle = self.activeTask == nil; self.talk.unlock()
+            if idle { self.rest() }
+        }
+        wireBrain()
+    }
+
+    /// One turn after another: is it for them to speak, and about which question? 0: about anything.
+    private func yours() -> Int? {
+        guard phase == .live, micOn, !hushed, !written, !quiet else { return nil }
+        lock.lock(); let counting = countingDown; lock.unlock()
+        talk.lock(); defer { talk.unlock() }
+        if let open = question, open.answer == nil { return open.number }
+        return activeTask == nil && utteranceOwner == nil && !counting && !toolsRunning ? 0 : nil
+    }
+
+    private func wire(_ voice: Voice) {
         voice.onOffer = { [weak self] sdp in
             guard let self, !self.stopRequested else { return }
             self.talk.lock()
@@ -1369,7 +1408,7 @@ final class SessionController {
         voice.onDelegation = { [weak self] id in self?.delegated(id) }
         voice.onClosed = { [weak self] message in
             guard let self, !self.stopRequested else { return }
-            self.voiceFailed(message ?? L("La session GPT-Live s'est terminée."))
+            self.voiceFailed(message ?? L("La session GPT-Live s'est terminée."), invites: self.engine == "turns" && self.turns.invites)
         }
         voice.onError = { [weak self] message in
             NSLog("Talaria Live: GPT-Live: \(message)")
@@ -1385,7 +1424,6 @@ final class SessionController {
             self.voiceFailed(message == "no-mic" ? L("Je n'ai pas accès au micro : autorise-le dans Réglages Système → Confidentialité et sécurité → Microphone.")
                              : message.hasSuffix(".") ? message : "GPT-Live : \(message)")
         }
-        wireBrain()
     }
 
     private func wireBrain() {
@@ -1404,6 +1442,7 @@ final class SessionController {
 
     private func endGPT(waitForRelease: Bool) {
         guard useGPT else { return }
+        voice.cut()   // while its brain is still ours
         let leaves = agentWorks && !waitForRelease && onLeaving != nil
         // Nothing under way: the same process serves the next session, with a new mind (« fresh »). It says "ready" again, with what is
         // protected by then: until it has, as at its start, nothing is read nor sent.
@@ -1428,6 +1467,7 @@ final class SessionController {
             brain.stop(waiting: waitForRelease && called ? 25 : 0)   // it closes the voice before it ends
         }
         called = false
+        tokens += 1   // what it still says of the voice is for this session
         talk.lock(); brainInfo = nil; pendingOffer = nil; talk.unlock()
         if keeps { brain.goOn() }   // after the line above, which would forget its answer
         voice.close()
@@ -1458,18 +1498,27 @@ final class SessionController {
         }
     }
 
+    /// A key was put in Hermes since the brain said which voice, or an account left it: the session begins again, on the one of now.
+    private func beginAgain() {
+        stop(reason: L("Connexion…"))
+        start()
+    }
+
+    /// The brain said which voice it is now: with no answer to that, the one of the opening.
+    private func turnsOpened(_ message: [String: Any]) {
+        DispatchQueue.main.async {
+            guard !self.stopRequested, self.voiceTrying, self.engine == "turns", message["id"] as? String == "token-\(self.tokens)" else { return }
+            if let now = (message["ticket"] as? [String: Any])?["engine"] as? String, now != "turns" { self.beginAgain() } else { self.voice.answer("") }
+        }
+    }
+
     /// Hermes opened (or refused) the GPT-Live session for our offer.
     private func voiceOpened(_ message: [String: Any]) {
         talk.lock(); let ours = brainInfo != nil; talk.unlock()
         guard ours else { return }   // for the session before: no voice is asked for until the brain is ready for this one, and it closes that one itself
         if message["release_id"] == nil { called = false }   // refused, or nothing to close
-        if (message["ok"] as? Bool) != true, message["engine"] as? String == "gemini" {
-            // A key was put in Hermes since the brain said which voice: the session begins again, on the one of now.
-            return DispatchQueue.main.async {
-                guard !self.stopRequested, self.voiceTrying else { return }
-                self.stop(reason: L("Connexion…"))
-                self.start()
-            }
+        if (message["ok"] as? Bool) != true, let now = message["engine"] as? String, now != "gpt-live" {
+            return DispatchQueue.main.async { if !self.stopRequested, self.voiceTrying { self.beginAgain() } }
         }
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
             if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(Trace.covered(detail).prefix(300))") }
@@ -1667,6 +1716,11 @@ final class SessionController {
             if FastPath.stopsAgent(words), self.agentWorks || FastPath.parse(words) == .stop {
                 self.stopAgent()
                 self.finish(id, text: L("D'accord."))
+                return
+            }
+            self.talk.lock(); let refused = self.engine == "turns" && Date().timeIntervalSince(self.refusedAt) < 6 && FastPath.isBareRefusal(words), unsent = self.refusedSend; self.talk.unlock()
+            if refused {   // what it stopped is all it meant, handed over before `endpoint` saw it
+                self.finish(id, text: unsent ? Self.nothingLeft : L("D'accord."))
                 return
             }
             let (request, picked) = self.answering(words)  // the voice handed over the answer to choices on screen
@@ -1982,6 +2036,7 @@ final class SessionController {
     }
 
     private func typed(_ said: String) {
+        voice.cut()
         talk.lock(); let sound = wonder(said), before = fromBehind; talk.unlock()
         let limit = Date().addingTimeInterval(0.15)
         func understood() -> Bool { talk.lock(); defer { talk.unlock() }; return meaning?.then != nil }
@@ -2890,7 +2945,7 @@ final class SessionController {
             Activity.main { $0.update = behind ? plugin : ""; self.tellUpdate() }
             if let offer {
                 self.offer(offer)
-            } else if (message["engine"] as? String) != "gpt-live" && (phase == .idle || !useGPT) {
+            } else if message["engine"] as? String == "gemini" && (phase == .idle || !useGPT) {
                 brain.stop()  // Gemini is the engine: no brain needed, except by an errand
             }
         case "gesture":  // what the words asked about mean
@@ -2911,6 +2966,10 @@ final class SessionController {
             follow(approvals: message["mode"] as? String ?? "manual")
         case "rtc":
             voiceOpened(message)
+        case "token":
+            turnsOpened(message)
+        case "sound", "said":
+            turns.brainSaid(message)
         case "chosen":  // a setting kept by the brain (saveChoice)
             DispatchQueue.main.async {
                 guard let ref = (message["ref"] as? NSNumber)?.intValue, let done = self.chooseWaiters.removeValue(forKey: ref) else { return }
@@ -4396,6 +4455,7 @@ final class SessionController {
     /// itself and cannot be asked to wait. False: not now, something runs, is being said, or waits for their answer. Main thread.
     func canAsk() -> Bool? {
         guard phase != .idle, !quiet, useGPT else { return nil }
+        if engine == "turns", turns.begun { return false }   // the question would throw away what they are saying
         lock.lock(); let counting = countingDown; lock.unlock()
         let now = Date(), shared = Activity.shared
         talk.lock(); defer { talk.unlock() }
@@ -4544,7 +4604,9 @@ final class SessionController {
         while tenths < testAskSeconds * 10 {
             usleep(100_000)
             talk.lock()
-            let mine = question?.number == number, answer = question?.answer, hand = question?.hand ?? .used, held = Date().timeIntervalSince(countdownHeld) < 1.5
+            let mine = question?.number == number, answer = question?.answer, hand = question?.hand ?? .used
+            // One turn after another, they cannot answer while it is read.
+            let held = Date().timeIntervalSince(countdownHeld) < 1.5 || engine == "turns" && Date().timeIntervalSince(voiceUntil) < 0.3
             talk.unlock()
             if stopped() || !mine { break }  // another one took its place: its yes is not for this one
             if answer == true { return (true, hand) }

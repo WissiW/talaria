@@ -70,6 +70,8 @@ enum SelfTest {
                 pictureTrial()
             } else if arguments.contains("--turns") {
                 turnsTrial()
+                turnByTurnTrial()
+                turnSessionTrial()
             } else if arguments.contains("--threads") {
                 threadsTrial()
             } else if let index = arguments.firstIndex(of: "--replay"), arguments.count > index + 1 {
@@ -547,6 +549,359 @@ enum SelfTest {
         check("Une question suivie d'une action ne tient plus la capsule ouverte", DispatchQueue.main.sync { Activity.shared.restsAsSphere }, "")
         set { $0.begin(); $0.phase = .idle }
         gapTrial()
+    }
+
+    /// A made-up loudspeaker: `holds`, it plays until it is told that it is over.
+    final class FakePlayer: Player {
+        var busy = false, level = 0.0, holds = true, reads = true, lasts = 1.0, stops = 0, pieces: [String] = []
+        private func played(_ piece: String) -> Double? { pieces.append(piece); busy = holds && reads; return reads ? lasts : nil }
+        func play(_ pcm: Data, rate: Double) -> Double? { played("\(pcm.count) à \(Int(rate))") }
+        func play(_ file: Data) -> Double? { played("fichier de \(file.count)") }
+        func stop() { stops += 1; busy = false }
+    }
+
+    /// « Chacun son tour » by itself (Turns.swift): a made-up ear, loudspeaker and clock. No brain, no session, no microphone, no sound.
+    @_optimize(none) private static func turnByTurnTrial() {
+        line("\nChacun son tour : le micro, une phrase, la réponse (oreille, haut-parleur et horloge inventés)")
+        Trace.enabled = false
+        func look<T>(_ work: () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        final class Room {
+            let turns = Turns(), player = FakePlayer()
+            var ears: [FakeEar] = [], now = Date(timeIntervalSinceReferenceDate: 0), whose: Int? = 0
+            var log: [String] = [], out: [Double] = [], mic: [Double] = [], state = Turns.State.waits
+            init() {
+                turns.beats = false
+                turns.clock = { [unowned self] in now }
+                turns.yours = { [unowned self] in whose }
+                turns.makeEar = { [unowned self] in ears.append(FakeEar()); return ears.last! }
+                turns.player = player
+                turns.send = { [unowned self] in log.append(($0["type"] as? String ?? "") + ($0["text"].map { " \($0)" } ?? "")) }
+                turns.onReady = { [unowned self] in log.append("prête") }
+                turns.onUserText = { [unowned self] in log.append("entendu \($0)") }
+                turns.onDelegation = { [unowned self] _ in log.append("délégué") }
+                turns.onVoiceText = { [unowned self] in log.append("écrit \($0)") }
+                turns.onClosed = { [unowned self] in log.append("fermée \($0 ?? "")") }
+                turns.onLevels = { [unowned self] in mic.append($0); out.append($1) }
+                turns.onTurn = { [unowned self] in state = $0 }
+            }
+            /// So long, a tenth at a time, the microphone hearing this.
+            func pass(_ seconds: Double, _ level: Double = 0) {
+                for _ in 0..<Int((seconds * 10).rounded()) {
+                    now += 0.1
+                    if level > 0, ears.last?.isOpen == true { ears.last!.onSound?(level) }
+                    turns.beat()
+                }
+            }
+            var hears: Bool { ears.last?.isOpen == true }
+            /// They say it, and it is written.
+            func say(_ words: String) { ears.last!.words = words; pass(1.4); ears.last!.onEnd?(.words(words)) }
+            func told() -> [String] { defer { log = [] }; return log }
+        }
+        /// Open, with its microphone.
+        func room() -> Room { look { let room = Room(); room.turns.load(); room.turns.answer(""); room.pass(0.7); _ = room.told(); return room } }
+        func brain(_ room: Room, _ message: [String: Any]) { room.turns.brainSaid(message); look {} }
+        func id(_ room: Room, _ number: Int) -> String { "say-\(number)" }
+        /// The sound of that answer comes, all of it.
+        func sound(_ room: Room, _ number: Int) {
+            brain(room, ["type": "sound", "id": id(room, number), "rate": 24_000, "pcm": Data(count: 480).base64EncodedString()])
+            brain(room, ["type": "said", "id": id(room, number), "ok": true])
+        }
+        let mute = L("Je n'ai pas pu parler : regarde les réglages de la voix dans Hermes. Mes réponses restent à l'écran.")
+
+        let one = look { () -> Room in let one = Room(); one.turns.load(); one.turns.answer(""); one.pass(0.5); return one }
+        let early = look { one.hears }
+        look { one.pass(0.2) }
+        check("Le micro s'ouvre juste après le son d'accueil, sans bonjour", !early && look { one.hears && one.state == .listens && one.told() == ["prête"] }, "")
+        let goes = look { () -> Bool in one.ears[0].words = "Ouvre"; one.pass(1); one.ears[0].words = "Ouvre Notes"; one.pass(1); return one.hears }
+        look { one.pass(0.4) }
+        let ended = look { one.ears[0].finished && !one.ears[0].brief && one.state == .hears && one.turns.begun }
+        look { one.ears[0].onEnd?(.words("Ouvre Notes.")) }
+        check("La phrase finit après 1,2 s sans mot nouveau, puis part entière", goes && ended && look { one.told() == ["entendu Ouvre Notes.", "délégué"] && one.state == .waits && !one.turns.begun }, "\(goes), \(ended)")
+        let still = look { () -> Bool in one.whose = nil; one.pass(20); return one.ears.count == 1 }
+        look { one.whose = 0; one.pass(0.8) }
+        let soon = look { one.ears.count }
+        look { one.pass(0.4) }
+        check("Pendant le travail, le micro reste fermé ; il se rouvre une seconde après", still && soon == 1 && look { one.hears }, "")
+
+        let loud = room()
+        let speaks = look { () -> Bool in loud.pass(1, 0.01); loud.ears[0].words = "Cherche"; loud.pass(2, 0.1); return loud.hears }
+        check("Une voix encore forte ne coupe pas la phrase ; le bruit égal d'une pièce, si", speaks && look { loud.pass(4, 0.1); return loud.ears[0].finished }, "")
+        let long = room()
+        look { for second in 0..<58 { long.ears[0].words = "mot \(second)"; long.pass(1) } }
+        let on = look { long.hears }
+        look { for second in 58..<62 where long.hears { long.ears[0].words = "mot \(second)"; long.pass(1) } }
+        check("Une phrase s'arrête au bout d'une minute", on && look { long.ears[0].finished }, "")
+
+        let nobody = room()
+        look { nobody.pass(9.8, 0.01) }
+        let waits = look { nobody.hears }
+        look { nobody.pass(0.4) }
+        let rested = look { nobody.ears[0].dropped && nobody.state == .rests && nobody.told().isEmpty }
+        look { nobody.mic = []; nobody.pass(60) }
+        check("Personne n'a parlé en 10 s : le micro se repose et rien ne part", waits && rested && look { nobody.ears.count == 1 }, "\(waits), \(rested)")
+        check("… et la sphère retombe", look { nobody.mic.count == 600 && nobody.mic.allSatisfy { $0 == 0 } }, "\(look { nobody.mic.count })")
+        look { nobody.turns.listen(); nobody.pass(0.2) }
+        let click = look { nobody.hears }
+        look { nobody.pass(0.2) }
+        check("… et un clic sur le micro le rouvre", !click && look { nobody.hears && nobody.state == .listens }, "")
+        look { nobody.say("") }
+        check("Aucun mot écrit : repos, sans nouvel essai", look { nobody.pass(30); return nobody.state == .rests && nobody.ears.count == 2 && nobody.told().isEmpty }, "")
+
+        let talks = room()
+        look { talks.turns.speak("Voilà.", delegation: nil) }
+        check("Une réponse est écrite aussitôt, puis dite, le micro fermé", look { talks.told() == ["écrit Voilà. ", "say Voilà."] && talks.ears[0].dropped && talks.state == .says }, "")
+        look { talks.out = []; talks.pass(0.3) }
+        check("Avant même le premier son, elle compte comme en train de parler", look { talks.out.count == 3 && talks.out.allSatisfy { $0 >= 0.02 } }, "\(look { talks.out })")
+        look { talks.turns.speak("Et voici la suite.", delegation: nil) }
+        sound(talks, 1)
+        let kept = look { () -> Bool in talks.pass(2); return talks.told() == ["écrit Et voici la suite. "] && talks.player.pieces == ["480 à 24000"] }
+        look { talks.player.busy = false; talks.pass(0.1) }
+        check("Une seule réponse à la fois, dans l'ordre", kept && look { talks.told() == ["say Et voici la suite."] && talks.state == .says }, "\(kept)")
+        sound(talks, 2)
+        look { talks.player.busy = false; talks.pass(0.3) }
+        let closed = look { !talks.hears && talks.state == .waits }
+        look { talks.pass(0.2) }
+        check("Le micro s'ouvre 0,3 s après la vraie fin du son", closed && look { talks.hears }, "\(closed)")
+        look { talks.ears.last!.words = "Et demain"; talks.pass(0.1); talks.turns.speak("Ton rapport est prêt.", delegation: nil) }
+        let polite = look { talks.hears && talks.told() == ["écrit Ton rapport est prêt. "] }
+        look { talks.say("Et demain") }
+        check("Une phrase commencée est remise avant ce qui reste à dire", polite && look { talks.told() == ["entendu Et demain", "délégué", "say Ton rapport est prêt."] }, "\(polite)")
+        sound(talks, 4)
+        look { talks.pass(2.9) }
+        let blocked = look { talks.state == .says }
+        look { talks.pass(0.6) }
+        check("Un son dont la fin n'arrive jamais ne bloque pas la suite", blocked && look { talks.hears }, "\(blocked)")
+
+        // A question comes while they speak: what they had begun is not its answer.
+        for (name, wait) in [("commencé", 0.1), ("en cours d'écriture", 1.4)] {
+            let asks = room()
+            look { asks.ears[0].words = "Oui"; asks.pass(wait); asks.whose = 3; asks.turns.speak("Je paie 45 € ?", delegation: nil) }
+            look { wait > 1 ? asks.ears[0].onEnd?(.words("Oui")) : asks.pass(0.1) }
+            let thrown = look { asks.ears[0].dropped && asks.told() == ["écrit Je paie 45 € ? ", "say Je paie 45 € ?"] }
+            sound(asks, 1)
+            look { asks.player.busy = false; asks.pass(0.5); asks.say("Oui") }
+            check("Un oui \(name) quand une question arrive est jeté ; celui d'après la question compte", thrown && look { asks.told() == ["entendu Oui", "délégué"] }, "\(thrown)")
+        }
+
+        let broken = room()
+        look { broken.turns.speak("Un.", delegation: nil) }
+        brain(broken, ["type": "said", "id": "say-1", "ok": false])
+        let first = look { broken.told() }
+        look { broken.pass(0.5); broken.turns.speak("Deux.", delegation: nil); broken.pass(19.8) }
+        let patient = look { broken.told() == ["écrit Deux. ", "say Deux."] }
+        look { broken.pass(0.3) }
+        let second = look { broken.told() }
+        look { broken.player.reads = false; broken.turns.speak("Trois.", delegation: nil) }
+        brain(broken, ["type": "sound", "id": "say-3", "file": Data([1, 2, 3]).base64EncodedString()])
+        check("Pas de son possible : dit une seule fois, et la séance continue", first == ["écrit Un. ", "say Un.", "hush", "écrit \(mute) "] && patient && second == ["hush"]
+              && look { broken.told() == ["écrit Trois. ", "say Trois.", "hush"] && broken.player.pieces == ["fichier de 3"] }, "\(first), \(patient), \(second)")
+        check("… et le micro se rouvre", look { broken.pass(0.5); return broken.hears }, "")
+
+        let cuts = room()
+        look { cuts.turns.speak("Une longue réponse.", delegation: nil); cuts.turns.speak("Et sa suite.", delegation: nil); _ = cuts.told() }
+        brain(cuts, ["type": "sound", "id": "say-1", "rate": 24_000, "pcm": Data(count: 480).base64EncodedString()])
+        let stops = look { () -> Bool in let before = cuts.player.stops; cuts.turns.cut(); return cuts.player.stops > before && cuts.told() == ["hush"] && cuts.state == .waits }
+        sound(cuts, 1)
+        check("Coupée : le son s'arrête, rien de ce qui restait n'est dit, un son en retard est ignoré", stops && look { cuts.pass(0.2); return cuts.told().isEmpty && cuts.player.pieces.count == 1 }, "\(stops)")
+        look { cuts.pass(1) }
+        check("… puis c'est à la personne de parler", look { cuts.hears }, "")
+        look { cuts.ears.last!.words = "Ouvre"; cuts.pass(0.1); cuts.turns.setMuted(true) }
+        let muted = look { () -> Bool in cuts.pass(5); return cuts.ears.last!.dropped && !cuts.hears && cuts.told().isEmpty }
+        look { cuts.turns.speak("C'est fait.", delegation: nil); cuts.turns.setMuted(true) }
+        check("Micro coupé : l'écoute est jetée, et les réponses sont dites quand même", muted && look { cuts.told() == ["écrit C'est fait. ", "say C'est fait."] }, "\(muted)")
+        look { cuts.turns.setSilent(true); cuts.turns.speak("Encore.", delegation: nil) }
+        check("Touche tenue : elle se tait, et ce qui vient est seulement écrit", look { cuts.told() == ["hush", "écrit Encore. "] }, "")
+        look { cuts.turns.setSilent(false); cuts.turns.setMuted(false); cuts.pass(0.1) }
+        check("… et l'écoute due reprend après", look { cuts.hears }, "")
+
+        let asked = room()
+        look { asked.ears[0].onEnd?(.asks); asked.pass(30) }
+        let holds = look { asked.state == .listens && asked.ears.count == 1 }
+        look { asked.ears[0].onEnd?(.words("")); asked.pass(0.1) }
+        let twice = look { asked.ears.count == 2 && asked.hears }
+        look { asked.ears[1].onEnd?(.asks); asked.ears[1].onEnd?(.words("")); asked.pass(5) }
+        check("macOS demande l'accès au micro : elle attend, puis écoute encore, une fois", holds && twice && look { asked.ears.count == 2 && asked.state == .rests }, "\(holds), \(twice)")
+        for (heard, words, invites) in [(Heard.cannot, L("Je ne peux pas encore t'écouter comme ça. Écris-moi ta demande."), true), (.needs("Autorise-moi."), "Autorise-moi.", true), (.noMicrophone("Pas de micro."), "Pas de micro.", false)] {
+            let deaf = room()
+            look { deaf.ears[0].onEnd?(heard); deaf.turns.speak("Rien.", delegation: nil); deaf.pass(5) }
+            check("Pas d'écoute possible (\(words.prefix(16))…) : la voix se ferme en le disant, sans réessayer", look { deaf.told() == ["fermée \(words)"] && deaf.ears.count == 1 && deaf.turns.invites == invites }, "")
+        }
+        let twoSessions = room()
+        look { twoSessions.turns.speak("Un.", delegation: nil); twoSessions.turns.close(); _ = twoSessions.told(); twoSessions.pass(3); twoSessions.turns.speak("Rien.", delegation: nil) }
+        let over = look { twoSessions.told().isEmpty && twoSessions.ears.count == 1 }
+        look { twoSessions.turns.answer(""); twoSessions.turns.speak("Deux.", delegation: nil); twoSessions.log = [] }
+        sound(twoSessions, 1)
+        let late = look { twoSessions.player.pieces.isEmpty }
+        sound(twoSessions, 2)
+        check("Fermée, elle ne dit plus rien ; le son de la séance d'avant n'entre pas dans la suivante", over && late && look { twoSessions.player.pieces.count == 1 }, "\(over), \(late)")
+    }
+
+    /// The same in a session, with the stand-in brain: its clock is the real one, but where ten seconds of silence are skipped.
+    @_optimize(none) private static func turnSessionTrial() {
+        line("\nChacun son tour, dans une séance (cerveau, oreille et haut-parleur factices)")
+        Trace.enabled = false
+        func look<T>(_ work: () -> T) -> T { DispatchQueue.main.sync(execute: work) }
+        func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+            let limit = Date().addingTimeInterval(seconds)
+            while !test() { if Date() > limit { return false }; usleep(20_000) }
+            return true
+        }
+        final class Room {
+            let session = SessionController(), player = FakePlayer()
+            var ears: [FakeEar] = [], said: [String] = [], hushes = 0, chimes = 0, ahead = 0.0
+            var turns: Turns { session.testTurns }
+            var hears: Bool { ears.last?.isOpen == true }
+            init(_ brain: [String]) {
+                (session.locked, session.dryRun, session.testFeed) = ({ false }, true, true)
+                session.chime = { [unowned self] in chimes += 1 }
+                session.ticket = { _ in HermesBridge.read(#"{"ok": true, "engine": "turns", "approvals": "off"}"#) }
+                session.testBrain(brain)
+                player.holds = false
+                turns.player = player
+                turns.makeEar = { [unowned self] in ears.append(FakeEar()); return ears.last! }
+                turns.clock = { [unowned self] in Date().addingTimeInterval(ahead) }
+            }
+            /// What it is given to say goes through here.
+            func listen() {
+                let send = turns.send
+                turns.send = { [unowned self] message in
+                    if let text = message["text"] as? String { said.append(text) } else { hushes += 1 }
+                    send(message)
+                }
+            }
+        }
+        let brain = ["/usr/bin/python3", trial("../../Tests/fake_brain.py").path, "--turns"]
+        var rooms: [Room] = []   // until the end: a session goes on a little after it is closed
+        defer { withExtendedLifetime(rooms) {} }
+        func opened(_ brain: [String], _ before: (Room) -> Void = { _ in }) -> Room {
+            let room = look { Room(brain) }
+            rooms.append(room)
+            look { room.session.start() }
+            _ = until(5) { room.session.testCalls == 1 }
+            look { room.listen(); before(room); room.turns.load() }
+            return room
+        }
+        /// The microphone opens for them, they say it, and it is written.
+        func say(_ room: Room, _ words: String) -> Bool {
+            guard until(5, { look { room.hears } }) else { return false }
+            let ear = look { () -> FakeEar in room.ears.last!.words = words; return room.ears.last! }
+            guard until(3, { look { ear.finished } }) else { return false }
+            look { ear.onEnd?(.words(words)) }
+            return true
+        }
+        func close(_ room: Room) {
+            look { room.session.stop(reason: ""); room.session.testOverlay().hide(); room.session.testCloseCapsule() }
+            room.session.testEnd()
+        }
+        func shown() -> String { look { Activity.shared.items.filter { $0.kind == "talaria" }.map(\.text).joined() } }
+        defer { look { Activity.shared.brain = [:] } }
+
+        let ticket = try? HermesBridge.read(#"{"ok": true, "engine": "turns", "error": "Mets l'app à jour.", "approvals": "smart"}"#).get()
+        check("Hermes annonce cette voix : ni jeton ni clé, et le mot pour une app plus ancienne n'est pas lu", ticket?.engine == "turns" && ticket?.model == "turns" && ticket?.approvals == "smart", ticket?.engine ?? "refusé")
+        let room = opened(brain), session = room.session
+        let live = until(5) { look { session.phase == .live && room.hears } }
+        look { session.testGreet() }
+        check("La séance s'ouvre avec son son d'accueil, sans bonjour, et le micro", live && look { room.chimes == 1 && room.said.isEmpty }, "\(live), \(look { room.said })")
+        let heard = say(room, "Cherche les factures de novembre")
+        let shut = until(1) { look { !room.hears } }
+        let answer = until(5) { look { room.said.last?.hasPrefix("Fait : Cherche les factures de novembre") == true } }
+        check("Une demande est faite puis dite, le micro fermé pendant ce temps", heard && shut && answer && look { room.ears.count == 1 }, "\(heard), \(shut), \(look { room.said })")
+
+        // A question, read then answered.
+        session.testTicket(#"{"ok": true, "engine": "turns", "approvals": "manual"}"#)
+        var count = session.testActions.count
+        _ = say(room, "Cherche la commande à payer")
+        let asks = until(5) { session.testAsking != nil && look { room.said.last == session.testAsking?.text } }
+        let yes = say(room, "Oui, vas-y")
+        check("Un oui après la question lue le fait, une fois", asks && yes && until(4) { session.testActions.count > count } && Array(session.testActions.dropFirst(count)) == ["click «Payer 45 €»"], "\(asks), \(yes), \(session.testActions.dropFirst(count))")
+        _ = until(6) { look { room.hears } }
+
+        // They were speaking when a question came: what they say is not its answer.
+        for writing in [false, true] {
+            _ = until(6) { look { room.hears } }
+            let ear = look { room.ears.last! }
+            look { ear.words = "Oui" }
+            _ = until(3) { writing ? look { ear.finished } : look { room.turns.begun } }
+            var told: SessionController.Told?
+            let polite = look { session.canAsk() }
+            look { session.askBehind("Je supprime « Rapport.pdf » ?", kind: "delete") { told = $0 } }
+            let thrown = until(1) { look { ear.dropped } }
+            if writing { look { ear.onEnd?(.words("Oui")) } }
+            let read = until(2) { look { room.hears && room.ears.last! !== ear } }
+            usleep(1_500_000)
+            let waits = session.testAsking != nil && look { told == nil }
+            check("Un oui \(writing ? "en cours d'écriture" : "commencé") quand une question arrive ne lui répond pas ; elle est lue et attend", polite == false && thrown && read && waits, "\(polite.map { "\($0)" } ?? "rien"), \(thrown), \(read), \(waits)")
+            let before = look { room.said.count }
+            _ = say(room, "Non")
+            _ = until(3) { look { told != nil } }
+            check("… et un non lui répond, sans devenir une demande", look { told == .no } && until(4) { look { room.said.count > before } } && look { room.said.last } == L("D'accord."),
+                  "\(look { told.map { "\($0)" } ?? "rien" }), \(look { room.said.last ?? "" })")
+        }
+
+        // Read for longer than it waits for an answer.
+        _ = until(6) { look { room.hears } }
+        session.testAskSeconds = 2
+        look { room.player.holds = true; room.player.lasts = 60; session.askBehind("Je supprime « Rapport.pdf » ?", kind: "delete") { _ in } }
+        usleep(4_500_000)
+        let stays = session.testAsking != nil
+        look { room.player.busy = false; room.player.holds = false; room.player.lasts = 1 }
+        check("Une question longue à lire garde tout son temps pour la réponse", stays && until(5) { session.testAsking == nil }, "\(stays)")
+        session.testAskSeconds = 60
+        usleep(300_000)   // the microphone that waited for its answer closes
+
+        _ = say(room, "Montre le Mont-Saint-Michel")
+        let lists = until(5) { look { room.said.last?.hasSuffix("Lequel ?") == true } }
+        _ = say(room, "Le deuxième")
+        check("Un choix numéroté se dit après la question", lists && until(5) { look { room.said.last?.contains("(2. Mont Saint-Michel de Brasparts)") == true } }, "\(lists), \(look { room.said.last ?? "" })")
+
+        // Nobody speaks, then a click.
+        _ = until(6) { look { room.hears } }
+        look { room.ahead += 11 }
+        let rests = until(2) { look { !room.hears && !Activity.shared.micOn } }
+        look { session.toggleMic() }
+        let again = until(2) { look { room.hears && Activity.shared.micOn } }
+        check("Personne n'a parlé : « micro coupé » ; un clic le rouvre, et le choix de la personne n'a pas bougé", rests && session.testMicOn() && again, "\(rests), \(again)")
+
+        // Each way to stop its voice.
+        func cut(_ name: String, _ gesture: () -> Void, _ after: () -> Void = {}) {
+            look { room.player.holds = true; room.player.lasts = 60 }
+            session.testBrainSays(["type": "announce", "text": "Ton rapport est prêt."])
+            let speaks = until(2) { look { room.player.busy } }
+            let before = look { room.hushes }
+            look(gesture)
+            check("Sa voix s'arrête : \(name)", speaks && look { !room.player.busy && room.hushes == before + 1 }, "\(speaks), \(look { room.hushes }) contre \(before)")
+            look { room.player.holds = false; room.player.lasts = 1 }
+            look(after)
+        }
+        cut("bouton du micro", { session.toggleMic() }, { session.toggleMic() })
+        cut("Échap", { session.testEscape() })
+        cut("touche tenue", { session.hush(true, shown: true) }, { session.hush(false, shown: true) })
+        cut("demande écrite", { session.testType("ça va") })
+        _ = until(4) { shown().contains("Réponse : ça va") }
+        cut("bouton stop, qui ferme la séance", { session.testPressStop() })
+        count = look { room.ears.count }
+        usleep(1_500_000)
+        check("Fermée : plus de micro", look { room.ears.count == count && !room.hears && session.phase == .idle }, "")
+        close(room)
+
+        for (why, invited) in [(Heard.cannot, true), (.noMicrophone("Pas de micro."), false)] {
+            let deaf = opened(brain)
+            _ = until(5) { look { deaf.hears } }
+            look { deaf.ears.last!.onEnd?(why) }
+            let writes = until(2) { look { deaf.session.testFieldOpen() } }
+            check("Pas d'écoute possible : le mode écrit, avec sa phrase", writes && deaf.session.phase == .live && shown().contains(L("En attendant, écris-moi ta demande.")) != invited, "\(writes), \(shown())")
+            close(deaf)
+        }
+
+        // The choice changed since the brain started.
+        let moved = opened(["/bin/sh", "-c", """
+            echo '{"type": "ready", "engine": "turns", "approvals": "off"}'
+            while read -r line; do case "$line" in *'"token"'*) echo '{"type": "token", "id": "token-1", "ticket": {"ok": true, "engine": "gemini"}}';; esac; done
+            """]) { room in
+            room.session.ticket = { _ in HermesBridge.read(#"{"ok": true, "engine": "gemini", "token": "t", "ws_url": "ws://127.0.0.1:9", "model": "gemini-essai", "approvals": "off"}"#) }
+        }
+        check("Une clé Gemini mise dans Hermes depuis que le cerveau est prêt : la séance s'ouvre sur Gemini", until(5) { look { Activity.shared.model } == "gemini-essai" }, "")
+        close(moved)
     }
 
     /// The computer loses its network while the voice, opened before, goes on: the brain waits for it, and says so.

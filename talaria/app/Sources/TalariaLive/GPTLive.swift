@@ -9,7 +9,7 @@ import WebKit
 ///
 /// GPT-Live runs in client delegation: it decides when the user asked for something and announces a
 /// delegation; Talaria's brain does the work and hands back the sentence the voice says.
-final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
+final class GPTLive: NSObject, Voice, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
     var onOffer: ((String) -> Void)?
     var onReady: (() -> Void)?
     var onUserText: ((String) -> Void)?
@@ -104,6 +104,10 @@ final class GPTLive: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigatio
         send(["type": "session.thinking.append", "content": String(Mask.cover(text).prefix(900)),
               "delegation_id": delegation ?? NSNull(), "event_id": nextEventID("think")])
     }
+
+    // It hears all along, and is cut by whoever talks over it.
+    func cut() {}
+    func listen() {}
 
     private func nextEventID(_ kind: String) -> String {
         eventCount += 1

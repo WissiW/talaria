@@ -39,7 +39,6 @@ def hermes_voices(monkeypatch):
     gemini = types.ModuleType("speech.voice.gemini_live")
     gemini.GEMINI_LIVE_VOICES = ("Puck", "Kore", "Charon")
     monkeypatch.setitem(sys.modules, "speech.voice.gemini_live", gemini)
-    monkeypatch.setattr(live, "own_api_key", lambda: "")
 
 
 # ── The voice one hears ────────────────────────────────────────────────────

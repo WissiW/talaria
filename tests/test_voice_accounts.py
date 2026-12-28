@@ -176,7 +176,7 @@ def test_what_goes_wrong_on_nous_is_said_plainly(monkeypatch, lang):
 
 
 @pytest.mark.parametrize("lang, words", (("fr", "mets Hermes à jour"), ("en", "update Hermes"), ("es", "actualiza Hermes"), ("de", "aktualisiere Hermes")))
-@pytest.mark.parametrize("missing, auth", (("speech.voice.live_engines", "nous"), ("agent.secret_scope", "api_key")))
+@pytest.mark.parametrize("missing, auth", (("speech.voice.live_engines", "nous"), ("hermes_cli.urllib_security", "api_key")))
 def test_a_hermes_too_old_asks_for_its_update(monkeypatch, lang, words, missing, auth):
     monkeypatch.setenv("TALARIA_LANG", lang)
     Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one"})
@@ -185,29 +185,47 @@ def test_a_hermes_too_old_asks_for_its_update(monkeypatch, lang, words, missing,
 
 
 # ── On the user's OpenAI key ───────────────────────────────────────────────
-def test_the_key_is_the_one_kept_for_the_voice_then_the_other(monkeypatch):
+def test_the_key_is_talaria_s_own_then_the_one_kept_for_the_voice_then_the_other(monkeypatch):
     hermes = Hermes(monkeypatch, source=KEY, keys={"OPENAI_API_KEY": "sk-one"})
     done = call(rtc_auth="api_key", rtc_voice="quartz")
-    hermes.keys["VOICE_TOOLS_OPENAI_KEY"] = "sk-voice"
+    hermes.keys["VOICE_TOOLS_OPENAI_KEY"] = "sk-voice"   # kept while this process runs: there at the next call
     call(rtc_auth="api_key")
-    assert done["ok"] and [s.key for s in hermes.sent] == ["sk-one", "sk-voice"] and not hermes.asked
+    hermes.keys["TALARIA_OPENAI_API_KEY"] = "sk-talaria"
+    call(rtc_auth="api_key")
+    assert done["ok"] and [s.key for s in hermes.sent] == ["sk-one", "sk-voice", "sk-talaria"] and not hermes.asked
     assert hermes.sent[0].url == "https://api.openai.com/v1/live/sessions"
     assert hermes.sent[0].session["audio"]["output"]["voice"] == "quartz" and hermes.sent[0].session["model"] == "gpt-live-1.2"
 
 
-@pytest.mark.parametrize("lang", LANGS)
-def test_without_a_key_for_the_voice_it_says_how_to_keep_one(monkeypatch, lang):
+def test_a_key_given_to_talaria_is_a_choice_and_no_other_key_is(monkeypatch):
+    """Nobody chose who pays: a key Hermes has for other work is never billed for the voice."""
+    hermes = Hermes(monkeypatch, keys={"OPENAI_API_KEY": "sk-one", "VOICE_TOOLS_OPENAI_KEY": "sk-voice"})
+    assert call()["ok"] and hermes.asked and not hermes.sent
+    hermes.keys["TALARIA_OPENAI_API_KEY"] = "sk-talaria"
+    assert call()["ok"] and [s.key for s in hermes.sent] == ["sk-talaria"] and len(hermes.asked) == 1
+    assert call(rtc_auth="nous")["ok"] and len(hermes.asked) == 2   # chosen all the same
+
+
+@pytest.mark.parametrize("lang, where", zip(LANGS, ("Paramètres", "Settings", "Configuración", "Einstellungen")))
+def test_without_a_key_for_the_voice_it_says_which_and_where_to_put_it(monkeypatch, lang, where):
     """Hermes may well have one elsewhere (« hermes auth add openai-api »): `get_secret` does not see it."""
     monkeypatch.setenv("TALARIA_LANG", lang)
     Hermes(monkeypatch, source=KEY, nous=False)
     for auth in ("api_key", "auto"):
-        assert "hermes config set VOICE_TOOLS_OPENAI_KEY" in call(rtc_auth=auth)["error"]
+        said = call(rtc_auth=auth)["error"]
+        assert f"{where} → Plugins → Talaria" in said and "OpenAI" in said and "Gemini" in said
 
 
-def test_a_key_just_kept_in_hermes_is_found_without_opening_talaria_again(monkeypatch):
-    hermes = Hermes(monkeypatch)
-    sys.modules["hermes_cli.config"].reload_env = lambda: hermes.keys.update(OPENAI_API_KEY="sk-new")
-    assert call(rtc_auth="api_key")["ok"] and hermes.sent[0].key == "sk-new"
+def test_a_gemini_key_kept_since_the_app_learnt_the_voice_sends_it_there(monkeypatch):
+    """The app opens GPT-Live, as this process said when it started, days ago on Windows and Linux."""
+    hermes, app = Hermes(monkeypatch, source=None, nous=False), App()
+    assert app.told[0]["engine"] == "gpt-live"
+    hermes.keys["TALARIA_GEMINI_API_KEY"] = "AIza-new"
+    app.say(type="rtc", sdp=OFFER, rules=True)
+    app.until(app.answers)
+    assert app.answers() == [{"type": "rtc", "ok": False, "engine": "gemini"}] and not hermes.asked
+    app.say(type="quit")
+    assert app.over.wait(5)
 
 
 @pytest.mark.parametrize("section, keys, goes", (

@@ -18,6 +18,7 @@ author: Otsoa Dubief
 license: AGPL-3.0-only
 requires_hermes: ">=1.0.7"
 requires_auth: [nous]
+optional_env: [VOICE_TOOLS_OPENAI_KEY, OPENAI_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY, GEMINI_LIVE_API_KEY]
 tags: [computer-use, voice, desktop, macos, windows, linux, automation]
 provides_tools:
   - talaria_batch
@@ -30,18 +31,28 @@ provides_hooks:
   - on_session_finalize
   - pre_transcription
 config_schema:
+  openai_api_key:
+    type: secret
+    env: TALARIA_OPENAI_API_KEY
+    label: "OpenAI key for the voice"
+    description: "Optional. Talaria speaks with GPT-Live on this key, billed by OpenAI."
+  gemini_api_key:
+    type: secret
+    env: TALARIA_GEMINI_API_KEY
+    label: "Gemini key for the voice"
+    description: "Optional. Talaria speaks with Gemini Live on this key (aistudio.google.com/apikey)."
   live_engine:
     type: str
     choices: ["", gpt-live, gemini]
     default: ""
     label: "Talaria Live engine"
-    description: "Empty: gemini when Talaria has its own key, else gpt-live. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
+    description: "Empty: the one whose key is above; else gpt-live, or gemini when a Gemini key is all Hermes has. gpt-live runs on your Hermes subscription (Nous credits) or an OpenAI key; gemini needs a Gemini API key."
   rtc_auth:
     type: str
-    choices: [nous, api_key, auto]
-    default: nous
+    choices: ["", nous, api_key, auto]
+    default: ""
     label: "GPT-Live account"
-    description: "nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key without a Nous account, or when Nous does not answer or refuses the call (not when its credits are used up)."
+    description: "Empty: the OpenAI key above, else nous. nous: your Hermes subscription (Nous credits), with the voice chosen in Hermes; api_key: your OpenAI key (the one above, VOICE_TOOLS_OPENAI_KEY or OPENAI_API_KEY); auto: Nous, and the key without a Nous account, or when Nous does not answer or refuses the call (not when its credits are used up)."
   brain_model:
     type: str
     default: openai/gpt-5.4-mini
@@ -86,7 +97,7 @@ config_schema:
     type: str
     default: gemini-live-1
     label: "Talaria Live model (Gemini Live)"
-    description: "The Gemini Live model the Talaria Live app talks to. Uses Talaria's own Gemini key if you gave it one, otherwise the one Hermes has."
+    description: "The Gemini Live model the Talaria Live app talks to. Uses the Gemini key above, else the one Hermes has."
   live_voice:
     type: str
     default: Kore

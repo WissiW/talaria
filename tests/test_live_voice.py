@@ -1,6 +1,7 @@
 """Gemini Live: the Mac's voice acts itself; on Windows and Linux it hands each task to Talaria's brain."""
 import http.server
 import io
+import os
 import sys
 import threading
 import types
@@ -9,6 +10,7 @@ import urllib.error
 import pytest
 
 from talaria import commands, live, live_rtc
+from tests.hermes_voice import NOUS, Hermes, Secrets
 
 
 def names(setup):
@@ -108,28 +110,57 @@ def test_inside_hermes_a_key_leaves_by_hermes_s_own_way_with_its_proxy_and_certi
     assert live._post("https://service.example", "AIza-fictitious-key-0000", {}) == {"ok": True} and len(sent) == 1
 
 
-def secrets(monkeypatch, get_secret):
-    scope = types.ModuleType("agent.secret_scope")
-    scope.get_secret = get_secret
-    monkeypatch.setitem(sys.modules, "agent", types.ModuleType("agent"))
-    monkeypatch.setitem(sys.modules, "agent.secret_scope", scope)
-    monkeypatch.setattr(live, "KEY_FILE", "/nowhere/gemini.key")
-    for name in live.KEY_NAMES:
-        monkeypatch.delenv(name, raising=False)
-
-
 def test_the_gemini_key_is_the_one_hermes_gives_never_another_profile_s(monkeypatch):
-    """A gateway that serves several profiles has the first one's keys in its environment: Hermes refuses to read them for no profile."""
-    def refuses(name, default=None):
-        raise RuntimeError("no profile secret scope active while multiplexing is on")
-    secrets(monkeypatch, refuses)
+    """A gateway that serves several profiles has the first one's keys in its environment."""
     monkeypatch.setenv("GEMINI_API_KEY", "AIza-another-profile-0000")
+    Secrets(monkeypatch, {})   # this profile has none
     assert live.resolve_api_key() == ("", "")
-    secrets(monkeypatch, lambda name, default=None: None)   # this profile has none
-    monkeypatch.setenv("GEMINI_API_KEY", "AIza-another-profile-0000")
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", None)   # nor when Hermes cannot say
     assert live.resolve_api_key() == ("", "")
 
 
-def test_the_gemini_key_hermes_gives_is_used(monkeypatch):
-    secrets(monkeypatch, lambda name, default=None: "AIza-this-profile-0000" if name == "GOOGLE_API_KEY" else default)
-    assert live.resolve_api_key() == ("AIza-this-profile-0000", "GOOGLE_API_KEY")
+def test_each_profile_has_its_own_key_and_the_old_file_of_the_computer_is_not_read(monkeypatch, tmp_path):
+    old = tmp_path / "gemini.key"
+    old.write_text("AIza-of-the-computer-0000", encoding="utf-8")
+    monkeypatch.setattr(live, "KEY_FILE", str(old), raising=False)
+    Secrets(monkeypatch, {"GOOGLE_API_KEY": "AIza-one-0000"}, home="/nowhere/one")
+    assert live.resolve_api_key() == ("AIza-one-0000", "GOOGLE_API_KEY")
+    Secrets(monkeypatch, {"GEMINI_API_KEY": "AIza-two-0000"}, home="/nowhere/two")
+    assert live.resolve_api_key() == ("AIza-two-0000", "GEMINI_API_KEY")
+    Secrets(monkeypatch, {}, home="/nowhere/three")
+    assert live.resolve_api_key() == ("", "") and old.exists()
+
+
+def test_talaria_s_own_key_comes_first_and_one_just_kept_is_seen_at_once(monkeypatch):
+    kept = {"GEMINI_API_KEY": "AIza-for-other-work-0000"}
+    here = Secrets(monkeypatch, kept)
+    before = dict(os.environ)
+    assert live.resolve_api_key()[1] == "GEMINI_API_KEY"
+    kept["TALARIA_GEMINI_API_KEY"] = "AIza-for-talaria-0000"
+    assert live.resolve_api_key() == ("AIza-for-talaria-0000", "TALARIA_GEMINI_API_KEY")
+    assert not here.bound and dict(os.environ) == before   # the scope is given back, and this process keeps the keys it had
+
+
+@pytest.mark.parametrize("lang, where", (("fr", "Paramètres"), ("en", "Settings"), ("es", "Configuración"), ("de", "Einstellungen")))
+def test_without_a_gemini_key_it_says_where_to_put_one(monkeypatch, lang, where):
+    monkeypatch.setenv("TALARIA_LANG", lang)
+    Secrets(monkeypatch, {})
+    said = live.mint_token()
+    assert not said["ok"] and f"{where} → Plugins → Talaria" in said["error"] and "aistudio.google.com/apikey" in said["error"]
+
+
+# ── No voice was chosen: the one whose key is there ──────────────────────────
+OURS, THEIRS = {"TALARIA_GEMINI_API_KEY": "AIza-1"}, {"GEMINI_API_KEY": "AIza-2"}
+
+
+@pytest.mark.parametrize("nous, keys, settings, voice", (
+    (True, {}, {}, "gpt-live"), (False, {}, {}, "gpt-live"),
+    (True, OURS, {}, "gemini"), (False, OURS, {}, "gemini"),
+    (True, THEIRS, {}, "gpt-live"),    # Hermes has it for other work: the voice does not change, nor who pays for it
+    (False, THEIRS, {}, "gemini"),
+    (False, {**OURS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"), (False, {**THEIRS, "TALARIA_OPENAI_API_KEY": "sk-1"}, {}, "gpt-live"),
+    (False, {**THEIRS, "OPENAI_API_KEY": "sk-1"}, {}, "gemini"), (False, {**THEIRS, "OPENAI_API_KEY": "sk-1"}, {"rtc_auth": "api_key"}, "gpt-live"),
+    (True, OURS, {"live_engine": "gpt-live"}, "gpt-live"), (True, {}, {"live_engine": "gemini"}, "gemini")))
+def test_the_voice_nobody_chose_is_the_one_whose_key_is_there(monkeypatch, nous, keys, settings, voice):
+    Hermes(monkeypatch, source=NOUS if nous else None, nous=nous, keys=keys)
+    assert commands.engine(lambda key, default: settings.get(key, default)) == voice

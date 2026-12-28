@@ -140,10 +140,14 @@ ENGINES = ("gpt-live", "gemini")
 
 
 def engine(setting: Callable[[str, Any], Any]) -> str:
-    # Not chosen: Gemini Live (one model that hears, sees and acts) when Talaria has its own key, else GPT-Live.
-    default = "gemini" if live.own_api_key() else "gpt-live"
-    value = str(setting("live_engine", "") or default).strip().lower()
-    return value if value in ENGINES else default
+    """Not chosen: the one Talaria was given a key for. A Gemini key Hermes has for other work counts only when nothing opens GPT-Live."""
+    value = str(setting("live_engine", "") or "").strip().lower()
+    if value in ENGINES:
+        return value
+    name = live.resolve_api_key()[1]
+    if not name or live.key(live_rtc.OWN_KEY)[0]:
+        return "gpt-live"
+    return "gemini" if name == live.OWN_KEY or not live_rtc.can_open(setting) else "gpt-live"
 
 
 # Where each service keeps the voice one hears, and the one it starts with.

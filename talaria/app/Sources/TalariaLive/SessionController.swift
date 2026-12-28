@@ -1463,6 +1463,14 @@ final class SessionController {
         talk.lock(); let ours = brainInfo != nil; talk.unlock()
         guard ours else { return }   // for the session before: no voice is asked for until the brain is ready for this one, and it closes that one itself
         if message["release_id"] == nil { called = false }   // refused, or nothing to close
+        if (message["ok"] as? Bool) != true, message["engine"] as? String == "gemini" {
+            // A key was put in Hermes since the brain said which voice: the session begins again, on the one of now.
+            return DispatchQueue.main.async {
+                guard !self.stopRequested, self.voiceTrying else { return }
+                self.stop(reason: L("Connexion…"))
+                self.start()
+            }
+        }
         guard (message["ok"] as? Bool) == true, let sdp = message["sdp"] as? String else {
             if let detail = message["detail"] as? String { Trace.log("ERREUR VOIX : \(Trace.covered(detail).prefix(300))") }
             voiceFailed((message["error"] as? String) ?? L("GPT-Live a refusé la session."), quota: (message["quota"] as? Bool) == true)

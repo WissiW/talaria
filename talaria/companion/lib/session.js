@@ -179,6 +179,15 @@ class Session {
     this.openGemini('')
   }
 
+  /** A key was put in Hermes since the brain said which voice: this session opens on the one of now. */
+  moved (engine) {
+    if (!['gemini', 'gpt-live'].includes(engine) || engine === this.engine || !this.voiceTrying) return false
+    Object.assign(this.about, { engine }, engine === 'gemini' && { gemini_key: true })
+    this.voice.close()
+    this.startVoice()
+    return true
+  }
+
   /** Still no voice after that long: in writing. Only this attempt, not a later one. */
   giveUpVoice (ms) {
     const mine = this.sessionId
@@ -236,7 +245,7 @@ class Session {
 
   openGemini (handle) {
     this.ticket(handle).then(ticket => {
-      if (this.phase === 'idle') return
+      if (this.phase === 'idle' || (ticket && this.moved(ticket.engine))) return
       if (!ticket || !ticket.ok || !ticket.token) { this.voiceFailed('Gemini Live : ' + String((ticket && ticket.error) || 'token')); return }
       this.voice.gemini(ticket, this.mic)
     }, error => this.voiceFailed('Gemini Live : ' + String((error && error.message) || error)))
@@ -949,6 +958,7 @@ class Session {
         break
       case 'rtc':
         if (!message.release_id) this.call = ''   // refused, or nothing to close
+        if (!message.ok && this.moved(message.engine)) break
         if (!message.ok || !message.sdp) { this.voiceFailed(message.error || 'GPT-Live', { quota: Boolean(message.quota) }); break }
         if (this.phase === 'idle' || !this.voiceTrying) break  // given up meanwhile
         this.rules = message.instructions || []

@@ -97,7 +97,8 @@ when; a task that runs goes on. "n" is the app's own number for the words it ask
 It also opens the GPT-Live voice session for the app, so a session starts without launching Hermes again:
     app → brain   {"type": "rtc", "sdp", "rules"}   brain → app   {"type": "rtc", "ok", "sdp", "release_id"?, "instructions"?…}
                   "instructions": Talaria's rules, for the app to send first thing once the session has started; "rules": this
-                  app does so, and says `rtc_close`. One that does not say so gets no session on the Nous account
+                  app does so, and says `rtc_close`. One that does not say so gets no session on the Nous account.
+                  Not "ok", with "engine": "gemini": the voice is that one by now
     app → brain   {"type": "rtc_close"}        the voice is over; brain → app   {"type": "rtc_closed", "ok", "outcome"…}
 A session with a "release_id" is billed by the second until closed, and only this process can close it: it also does when it
 ends, on "quit" or without its app, and when another session takes its place.
@@ -3701,15 +3702,6 @@ def agent_runner(send: Callable[[dict[str, Any]], None], *, run: Optional[Callab
     return start
 
 
-def their_keys() -> None:
-    """The keys of now: one may have been kept, changed or removed in Hermes since this process started."""
-    try:
-        from hermes_cli.config import reload_env  # noqa: PLC0415
-        reload_env()
-    except Exception:   # noqa: BLE001 - another Hermes: those it started with
-        pass
-
-
 def thread(setting: Callable[[str, Any], Any]) -> str:
     """With every session in one long conversation, its end: what was asked and answered just before."""
     if not (setting("journal", True) and setting("journal_one", False)):
@@ -3798,8 +3790,10 @@ class Calls:
         self.open = set()
 
     def _open(self, sdp: str, rules: bool, turn: int) -> None:
+        from . import commands  # noqa: PLC0415 - it imports this module
         try:
-            answer = live_rtc.exchange(sdp, self.setting, rules=rules)
+            engine = commands.engine(self.setting)   # a key was kept since the app learnt which voice it is
+            answer = live_rtc.exchange(sdp, self.setting, rules=rules) if engine == "gpt-live" else {"ok": False, "engine": engine}
         except Exception as exc:
             answer = {"ok": False, "error": live_rtc._scrub(exc)}
         release_id = str(answer.get("release_id") or "")
@@ -4039,7 +4033,6 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
 
     def ticket_here(message: dict[str, Any]) -> None:
         """Gemini Live's single-use ticket, from this running process: no Hermes to start for it (Windows, Linux)."""
-        their_keys()
         try:
             ticket = commands.token_payload(setting, resume=str(message.get("resume") or ""), hands="brain")
         except Exception as exc:  # noqa: BLE001 - said by the app
@@ -4141,7 +4134,6 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if task is None or leaving.is_set():
             return 0
         if task.get("type") == "fresh":   # a session ended: the next one starts on a new mind, in this same process
-            their_keys()
             their_tools, caught_up = (hermes_tool_schemas() + [ASK_AGENT]) if dispatch else [], False
             now = chosen()
             if now != used and complete is None:

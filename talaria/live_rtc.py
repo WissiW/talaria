@@ -9,7 +9,7 @@ Hermes's own GPT-Live voice uses.
 The app sends its WebRTC offer to the brain and gets only the answer. On Nous, Hermes opens the session itself
 (`create_live_session`), with the voice, the model and the persona of its own settings: Talaria's rules follow it, as the
 first messages of the session. It is billed by the second until closed, and only the process that opened it can close it. On
-an OpenAI key, read with `get_secret`, the session is Talaria's from the start. Hermes's voice settings are read, never changed.
+an OpenAI key, the profile's own (`live.key`), the session is Talaria's from the start. Hermes's voice settings are read, never changed.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ DEFAULT_LIVE_MODEL = "gpt-live-1.2"   # supports live video (OpenAI's Live guide
 FALLBACK_LIVE_MODEL = "gpt-live-1.1"  # Hermes's own default
 DEFAULT_VOICE = "cedar"
 OPENAI_URL = "https://api.openai.com/v1"
+OWN_KEY = "TALARIA_OPENAI_API_KEY"   # the field of the plugin's settings (plugin.yaml)
 ACCOUNT_URL = "https://portal.nousresearch.com/api/oauth/account"
 APPEND_CHARS = 1400   # GPT-Live takes 500 tokens at most in one message of instructions; Hermes Desktop keeps the same limit
 REQUEST_TIMEOUT_S = 30.0
@@ -242,7 +243,11 @@ def _no_internet(detail: str) -> dict[str, Any]:
 
 def _no_access(why: str) -> str:
     return tr("Aucun accès GPT-Live dans Hermes", "No GPT-Live access in Hermes", "Sin acceso a GPT-Live en Hermes",
-              "Kein GPT-Live-Zugang in Hermes") + ": " + why.rstrip(".") + "."
+              "Kein GPT-Live-Zugang in Hermes") + ": " + why.rstrip(".") + ". " + tr(
+                  "Pour la voix en direct, mets une clé OpenAI ou Gemini dans Hermes : Paramètres → Plugins → Talaria.",
+                  "For the live voice, put an OpenAI or Gemini key in Hermes: Settings → Plugins → Talaria.",
+                  "Para la voz en directo, pon una clave de OpenAI o de Gemini en Hermes: Configuración → Plugins → Talaria.",
+                  "Für die Live-Stimme trag einen OpenAI- oder Gemini-Schlüssel in Hermes ein: Einstellungen → Plugins → Talaria.")
 
 
 def _changed(exc: BaseException) -> dict[str, Any]:
@@ -344,13 +349,16 @@ def _refused_on_nous(exc: Exception) -> dict[str, Any]:
     return _again(detail, cut=not cause.status)
 
 
-def _openai_key() -> tuple[str, str, dict[str, Any]]:
+def _key(setting: Callable[[str, Any], Any]) -> str:
+    """The OpenAI key. The one Hermes has for everything is never billed for the voice unless the person chose their key."""
+    return live.key(OWN_KEY, "VOICE_TOOLS_OPENAI_KEY", *(["OPENAI_API_KEY"] if setting("rtc_auth", "") else []))[0]
+
+
+def _openai_key(setting: Callable[[str, Any], Any]) -> tuple[str, str, dict[str, Any]]:
     """The key and its address, else why there is none."""
-    from agent.secret_scope import get_secret  # noqa: PLC0415
-    from hermes_cli.config import load_config, reload_env  # noqa: PLC0415
-    reload_env()   # one kept in Hermes since this process started, days ago on Windows and Linux
+    from hermes_cli.config import load_config  # noqa: PLC0415
     section = ((load_config() or {}).get("voice") or {}).get("gpt_live") or {}
-    key = str(get_secret("VOICE_TOOLS_OPENAI_KEY") or get_secret("OPENAI_API_KEY") or "").strip()
+    key = _key(setting)
     written = str(section.get("api_key") or "").strip()
     if written and written != key:   # made for the address beside it, or for another account: no other key takes its place
         return "", "", {"ok": False, "final": True, "detail": "voice.gpt_live.api_key",
@@ -360,10 +368,8 @@ def _openai_key() -> tuple[str, str, dict[str, Any]]:
                                     "Dein Schlüssel für die Stimme steht in config.yaml, wo Talaria ihn nicht nimmt: Speichere ihn mit „hermes config set VOICE_TOOLS_OPENAI_KEY“, gefolgt vom Schlüssel.")}
     if not key:
         return "", "", {"ok": False, "cut": True, "detail": "", "missing":   # one kept with « hermes auth add » is not seen by get_secret
-                        tr("pas de clé OpenAI pour la voix, enregistre-la avec « hermes config set VOICE_TOOLS_OPENAI_KEY », suivi de la clé",
-                           "no OpenAI key for the voice, save it with “hermes config set VOICE_TOOLS_OPENAI_KEY”, followed by the key",
-                           "ninguna clave de OpenAI para la voz, guárdala con «hermes config set VOICE_TOOLS_OPENAI_KEY», seguido de la clave",
-                           "kein OpenAI-Schlüssel für die Stimme, speichere ihn mit „hermes config set VOICE_TOOLS_OPENAI_KEY“, gefolgt vom Schlüssel")}
+                        tr("pas de clé OpenAI pour la voix", "no OpenAI key for the voice", "ninguna clave de OpenAI para la voz",
+                           "kein OpenAI-Schlüssel für die Stimme")}
     return key, str(section.get("base_url") or OPENAI_URL).strip().rstrip("/"), {}
 
 
@@ -371,7 +377,7 @@ def _on_key(offer: str, extra: str, setting: Callable[[str, Any], Any]) -> dict[
     """Talaria opens the session on the user's own key, with its own rules, voice and model."""
     try:
         from hermes_cli.urllib_security import open_credentialed_url  # noqa: PLC0415
-        key, address, refusal = _openai_key()
+        key, address, refusal = _openai_key(setting)
     except (ImportError, TypeError, AttributeError) as exc:
         return _changed(exc)
     if refusal:
@@ -423,20 +429,29 @@ def _on_key(offer: str, extra: str, setting: Callable[[str, Any], Any]) -> dict[
 
 
 def auth(setting: Callable[[str, Any], Any]) -> str:
-    value = str(setting("rtc_auth", "nous") or "nous").strip().lower()
-    return value if value in ("nous", "api_key", "auto") else "nous"
+    """Not chosen: the key given to Talaria, else the Nous account."""
+    value = str(setting("rtc_auth", "") or "").strip().lower()
+    return value if value in ("nous", "api_key", "auto") else "api_key" if live.key(OWN_KEY)[0] else "nous"
+
+
+def _signed_in() -> bool:
+    try:
+        from hermes_cli.config import load_config  # noqa: PLC0415
+        from speech.voice.live import gpt_live_status  # noqa: PLC0415
+        return bool(gpt_live_status((load_config() or {}).get("voice") or {})["credentials"]["nous"])
+    except Exception:
+        return False
 
 
 def own_voice(setting: Callable[[str, Any], Any]) -> bool:
     """Whether the voice heard is Talaria's to choose: on Nous it is the one of Hermes's settings."""
-    if (account := auth(setting)) != "auto":
-        return account == "api_key"
-    try:
-        from hermes_cli.config import load_config  # noqa: PLC0415
-        from speech.voice.live import gpt_live_status  # noqa: PLC0415
-        return not gpt_live_status((load_config() or {}).get("voice") or {})["credentials"]["nous"]
-    except Exception:
-        return False
+    return (account := auth(setting)) == "api_key" or account == "auto" and not _signed_in()
+
+
+def can_open(setting: Callable[[str, Any], Any]) -> bool:
+    """Whether an account is there for it."""
+    account = auth(setting)
+    return account != "nous" and bool(_key(setting)) or account != "api_key" and _signed_in()
 
 
 def exchange(offer_sdp: str, setting: Callable[[str, Any], Any], *, rules: bool = True, online: Optional[Callable[[], bool]] = None) -> dict[str, Any]:

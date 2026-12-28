@@ -421,6 +421,40 @@ test('the trace says that something was asked, typed and answered, never in whic
     /ERREUR error other : HTTP 400 at https:\/\/service\.example$/m, /VOIX erreur : refused/]) assert.match(trace, line)
 })
 
+test('in turns: their words go to the conversation, its sound to the capsule, and neither to the trace nor to the live voices', async t => {
+  const r = await launch(t, { platform: 'win32' })
+  const { ipcMain } = r.electron
+  const to = channel => r.capsule.sent.filter(([name]) => name === channel).map(([, payload]) => payload)
+  r.brain.tell({ type: 'ready', model: 'm', engine: 'turns', tickets: true, behind: true })
+  await r.link.ask('start', {})
+  r.brain.tell({ type: 'token', id: r.brain.sent.at(-1).id, ticket: { ok: true, engine: 'turns' } })
+  await settled()
+  r.pass(1)
+  assert.deepEqual(to('turns:listen'), ['hear-1'])
+  for (const level of [0.01, 0.01, ...Array(5).fill(0.2), ...Array(13).fill(0.01)]) { t.mock.timers.tick(100); ipcMain.emit('turns:level', {}, level) }
+  assert.deepEqual(to('turns:shut'), [true])
+  ipcMain.emit('turns:audio', {}, { id: 'hear-1', audio: 'GkXf' })
+  assert.equal(r.brain.sent.at(-1).type, 'hear')
+  r.brain.tell({ type: 'heard', id: 'hear-1', text: 'Cherche MIRABELLE' })
+  r.pass(1)
+  const task = r.brain.sent.findLast(m => m.type === 'task')
+  assert.deepEqual([task.text, r.top.visible], ['Cherche MIRABELLE', false])
+  r.brain.tell({ type: 'done', id: task.id, text: 'MIRABELLE est une prune.' })
+  const { id } = r.brain.sent.findLast(m => m.type === 'say')
+  r.brain.tell({ type: 'sound', id, rate: 24000, pcm: 'AAA=' })
+  r.brain.tell({ type: 'said', id, ok: true })
+  assert.deepEqual([to('turns:sound').length, to('turns:end')], [1, [id]])
+  ipcMain.emit('turns:played', {}, { id, ok: true })
+  r.pass(1)
+  assert.deepEqual(to('turns:listen'), ['hear-1', 'hear-3'])
+  ipcMain.emit('turns:error', {}, 'hear-3')
+  assert.equal((await r.state()).writing, true)
+  assert.ok(!r.capsule.sent.some(([channel]) => /^(voice|gemini):(start|speak|note|mute)$/.test(channel)))
+  const trace = fs.readFileSync(path.join(r.folder, 'trace.log'), 'utf8')
+  assert.doesNotMatch(trace, /MIRABELLE|GkXf|DERRIÈRE hear/)
+  assert.match(trace, /ENTENDU hear-1 : <17 car\.>/)
+})
+
 // ── The bubble at the top ───────────────────────────────────────────────────
 
 test('the bubble: at the top, never with the keyboard, and as tall as what it says', async t => {

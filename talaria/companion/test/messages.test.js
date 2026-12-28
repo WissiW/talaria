@@ -10,7 +10,7 @@ function live () {
   const nothing = () => {}
   const session = new Session({
     brain: { send: nothing, start: nothing, stop: nothing, running: () => true },
-    voice: { use: nothing, start: nothing, answer: nothing, close: nothing, instruct: nothing, speak: text => spoken.push(text), note: nothing, mute: nothing },
+    voice: { use: nothing, start: nothing, answer: nothing, close: nothing, instruct: nothing, speak: text => spoken.push(text), note: nothing, mute: nothing, cut: nothing, listen: nothing },
     ui: { changed: nothing, chime: nothing, show: nothing, hide: nothing, overlay: nothing, escape: nothing },
     hermes: { journal: nothing }, history: { save: nothing }, clock: () => 1000, later: nothing
   })
@@ -216,7 +216,7 @@ test('capsule exposes ARIA live regions, localizes tool labels, and avoids re-an
   let now = 1000
   const session = new Session({
     brain: { send () {}, start () {}, stop () {}, running: () => true },
-    voice: { use () {}, start () {}, answer () {}, instruct () {}, close () {}, speak () {}, respond () {}, note () {}, mute () {} },
+    voice: { use () {}, start () {}, answer () {}, instruct () {}, close () {}, speak () {}, respond () {}, note () {}, mute () {}, cut () {}, listen () {} },
     ui: {
       changed: () => {
         live.handlers.state(session.snapshot())

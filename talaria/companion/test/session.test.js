@@ -22,7 +22,7 @@ function rig (options = {}) {
     brain: { send: m => sent.push(m), start: () => { running = true }, stop: () => { running = false }, running: () => running },
     voice: { use: e => { voiceUsed.engine = e }, start: () => { voiceUsed.started = 'gpt-live' }, gemini: (t, mic) => { voiceUsed.started = 'gemini'; voiceUsed.ticket = t },
       respond: (id, name, text) => responses.push([id, name, text]), answer: sdp => told.push(['answer', sdp]), close: () => {}, instruct: parts => told.push(['instruct', parts]),
-      speak: (text, delegation) => { told.push(['speak', text]); spoken.push([text, delegation]) }, note: text => notes.push(text), mute: () => {} },
+      speak: (text, delegation) => { told.push(['speak', text]); spoken.push([text, delegation]) }, note: text => notes.push(text), mute: () => {}, cut: () => {}, listen: () => {} },
     ui: { changed: () => ui.changes++, idle: () => 130, chime: () => { ui.chimes++ }, show: () => { ui.shown = true }, hide: () => { ui.shown = false }, overlay: (n, a) => ui.overlays.push([n, a]),
       escape: on => { ui.escape = on }, snap: () => Promise.resolve({ image: 'abc', width: 10, height: 10, scale: 1 }), locked: () => false },
     hermes: { choose: async args => ({ ok: true, color: args[1] }), journal: id => journals.push(id),

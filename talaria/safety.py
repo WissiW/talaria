@@ -1685,6 +1685,58 @@ def program(name: str) -> str:
     return _squeeze(_PROGRAM_RE.sub("", _fold(name)))
 
 
+# Human-verification (CAPTCHA) control labels that Talaria must never click on the user's behalf.
+# Matched strictly against actionable target controls (never arbitrary page body text).
+_CAPTCHA_STRONG_RE = re.compile(
+    r"^(?:"
+    r"i\s*(?:am|m)\s+not\s+a\s+robot(?:\s+re\s*captcha)?|"
+    r"je\s+ne\s+suis\s+pas\s+un\s+robot|"
+    r"no\s+soy\s+un\s+robot|"
+    r"ich\s+bin\s+kein\s+roboter|"
+    r"(?:verify|confirm|prove)\s+(?:that\s+)?you(?:\s+are|\s*re)\s+(?:(?:a\s+)?human|not\s+a\s+robot)|"
+    r"(?:verifie[rz]?|confirme[rz]?)\s+que\s+vous\s+(?:etes\s+(?:un\s+)?humain|n\s*etes\s+pas\s+un\s+robot)|"
+    r"(?:verifica[r]?|verifique|confirma[r]?)\s+que\s+(?:eres|es)\s+(?:un\s+(?:ser\s+)?)?humano|"
+    r"(?:bestatige(?:n\s+sie)?|verifiziere(?:n\s+sie)?)\s+dass\s+(?:(?:du|sie)\s+(?:ein\s+mensch|kein\s+roboter)\s+(?:bist|sind))|"
+    r"widget\s+containing\s+(?:checkbox\s+for\s+h\s*captcha|a\s+cloudflare)\s+security\s+challenge|"
+    r"(?:re\s*captcha|h\s*captcha|cloudflare\s+turnstile|turnstile|captcha)"
+    r"(?:\s+(?:checkbox|challenge|verification|widget|check|case|verificacion|prufung))?"
+    r")$"
+)
+# Official hCaptcha 4-language checkbox labels (short phrases: restricted to interactive/unknown roles).
+_CAPTCHA_SHORT_RE = re.compile(
+    r"^(?:i\s*(?:am|m)\s+human|je\s+suis\s+humain|soy\s+humano|ich\s+bin\s+ein\s+mensch)$"
+)
+_CAPTCHA_PASSIVE_ROLES = frozenset({
+    "heading", "axheading", "document", "article", "region", "paragraph",
+    "statictext", "axstatictext", "text", "link", "axlink", "hyperlink",
+})
+_CAPTCHA_EXEMPT_KINDS = frozenset({"lien", "onglet", "ligne", "champ"})
+
+
+def is_captcha_control(label: str, role: str = "") -> bool:
+    """True when an actionable target control is a CAPTCHA / human-verification widget in FR/EN/ES/DE."""
+    if not label:
+        return False
+    norm_role = re.sub(r"[^a-z]+", "", (role or "").lower())
+    if norm_role in _CAPTCHA_PASSIVE_ROLES:
+        return False
+    if role and kind(role) in _CAPTCHA_EXEMPT_KINDS:
+        return False
+    folded = unicodedata.normalize("NFKD", label.replace("ß", "ss").replace("ẞ", "ss"))
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch)).lower()
+    cleaned = re.sub(r"[^a-z0-9]+", " ", folded).strip()
+    if not cleaned:
+        return False
+    if _CAPTCHA_STRONG_RE.fullmatch(cleaned):
+        return True
+    return bool(_CAPTCHA_SHORT_RE.fullmatch(cleaned))
+
+
+def captcha_refused() -> str:
+    """What the model is told when a click targets a human-verification (CAPTCHA) control."""
+    return "Talaria: human verification (CAPTCHA) checks are off limits. Ask the user to complete it themselves and tell you when ready."
+
+
 def off_limits(name: str) -> str:
     """What the model is told of a site or an app that is protected, by our lists or by the user's own."""
     return f"Talaria: {name} is off limits: the user protected it, or it is about money, taxes or passwords. The user does this part themselves."

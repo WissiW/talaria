@@ -1840,15 +1840,31 @@ class Driver:
         if needs:
             self._asked = "yes"
             return self._agree(cu, needs, what, called, cancelled, said)
-        self._asked = "count"
+        if self._stale:
+            prev_app = self.screen.app
+            if not self._renumber(cu):
+                return {"ok": False, "error": f"“{self._told(what) or called}” is not on the screen any more."}
+            if (refused := self._refused(cu, policy)):
+                return refused
+            if self.screen.app != prev_app or self._astray(cu):
+                raise Ended("moved")
+            return self._guard(cu, intent, what, cancelled, called, policy, goes, said)
+        before, under = self.screen, self._under(cu)
         if self._alone():
-            before, under, deletes = self.screen, self._under(cu), canon_keys(keys).endswith(("delete", "backspace"))
+            deletes = canon_keys(keys).endswith(("delete", "backspace"))
             self._ask(_say("ask_delete_keys" if deletes else "ask_send_keys" if keys else "ask_click", name=_short(what)), "", cancelled,
                       "delete" if deletes else "")
+            self._asked = "yes"
             self._find_again(before, under, cu, cancelled)
+            self._asked = "count"   # an ordinary click's yes never waives a later send/pay/delete in the same step
         else:
             self._count(what, COUNTDOWN, cancelled)
-        return self._refused(cu)   # protected during those seconds, on the page
+            self._asked = "count"
+            self._look_again()
+            if (refused := self._refused(cu, policy)):
+                return refused
+            self._find_again(before, under, cu, cancelled)
+        return self._refused(cu, policy)   # protected during those seconds, on the page
 
     def person(self, idle: Any, errand: Optional[bool] = None) -> None:
         """`idle`: seconds since the computer was last touched, as the companion reads it. `errand`: a request begins."""
@@ -2015,7 +2031,7 @@ class Driver:
         elif (under or self._asked == "yes") and [c.label for c in self._under(cu)] != [c.label for c in under]:
             return False
         if self._asked != "yes":   # Hermes's own question, on an ordinary step: the same app is enough, or the same window after a countdown
-            return not self._asked or cu.get("element") is not None or _still(before.title) == _still(now.title)
+            return not self._asked or _still(before.title) == _still(now.title)
         alone = [c for c in under if max(len(_namesakes(before, c)), len(_namesakes(now, c))) < 2]
         if (at := cu.get("coordinate") or next((_centre(c) for c in under if c not in alone), None)) and _shifted(before, now, at[1]):
             return False
@@ -2124,9 +2140,15 @@ class Driver:
 
     def _agree_here(self, question: str, cancelled: Callable[[], bool], kind: str = "", long: bool = False, control: str = "") -> None:
         """A yes to what goes into the window in front."""
+        if self._stale:
+            prev_app = self.screen.app
+            self._look_again()
+            if self.screen.app != prev_app:
+                raise Ended("moved")
+        before = self.screen
         self._ask(question, control, cancelled, kind, long)
-        self._find_again(self.screen, [], {}, cancelled)
         self._asked = "yes"
+        self._find_again(before, [], {}, cancelled)
 
     def _secret(self, args: dict[str, Any], aimed: bool) -> bool:
         """What is typed now goes in a password's field; or it may, the keyboard being nobody knows where on a page that has one."""
@@ -2165,6 +2187,11 @@ class Driver:
         """Before the line under way runs, or something is pasted on it: nothing when the user said it; a few seconds when
         the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for.
         `goes`: it is said to send or publish, and waits for that yes."""
+        if self._stale:
+            prev_app = self.screen.app
+            self._look_again()
+            if self.screen.app != prev_app:
+                raise Ended("moved")
         line, whose = self._line(), {who for text, who in self._lines.get(self.screen.app, []) if text or who}
         if line == self._agreed or not line.strip() and pasted is None:
             return
@@ -2198,11 +2225,15 @@ class Driver:
         elif where == "terminal" and whose != {"user"}:
             if _ANSWER_RE.fullmatch(fold(line)) and dialog_asks(self._window(), self.screen.title, self.screen.app)[0]:
                 return   # the program asks its own question: the user answers that one
+            before = self.screen
             self._count(_say("run", name=_start(line, [])), COUNTDOWN, cancelled)
             self._asked = "count"
+            self._find_again(before, [], {}, cancelled)
         elif "shown" in whose:
+            before = self.screen
             self._count(_short(line), COUNTDOWN, cancelled)
             self._asked = "count"
+            self._find_again(before, [], {}, cancelled)
         if pasted is not None and self._asked and (_clipboard() or "") != pasted:   # copied since
             raise Ended("moved")
         self._agreed = line
@@ -2338,16 +2369,29 @@ class Driver:
         if self.approvals == "off" or self._asked or _MESSAGE_BOX_RE.search(fold(field)):
             return
         if receives(field) or not field and only_addresses(text) and any(role == "champ" and receives(label) for role, label in self._window()):
+            if self._stale:
+                prev_app = self.screen.app
+                self._look_again()
+                if self.screen.app != prev_app:
+                    raise Ended("moved")
+            before = self.screen
             self._count(_say("add_person", name=stranger), COUNTDOWN, cancelled)
             self._asked = "count"
+            self._look_again()
+            if not self.screen.hidden:   # a protected app is refused by the caller's _refused() check
+                self._find_again(before, [], {}, cancelled)
 
-    def _open_site(self, mark: dict[str, Any], cancelled: Callable[[], bool]) -> None:
+    def _open_site(self, mark: dict[str, Any], cancelled: Callable[[], bool], *, from_url: bool = False) -> None:
         """The address of a site they did not name, unless it is the one in front."""
         show, site = mark.get("show"), str(mark.get("site") or "")
         if not show or self.approvals == "off" or self._asked or site and site_in_front(site, str(show).split("/")[0], self.screen.app, self.screen.title):
             return
         if mark.get("carries") and self._alone():   # it leaves with something that was read, and nobody is there to see it
-            self._agree_here(_say("ask_site", name=str(show)), cancelled)
+            if from_url:
+                self._ask(_say("ask_site", name=str(show)), "", cancelled)
+                self._asked = "yes"
+            else:
+                self._agree_here(_say("ask_site", name=str(show)), cancelled)
         else:
             self._count(_say("open_site", name=str(show)), COUNTDOWN, cancelled)
             self._asked = "count"
@@ -2610,7 +2654,12 @@ class Driver:
                 self._add_person(text, str(mark["to"]), cancelled, self._field)
             app, title = self.screen.app, self.screen.title
             if on_web(app, title) and (_ADDRESS_BAR_RE.search(fold(self._field)) or not self._field and not self._writing) or _LAUNCHER_RE.search(app):
+                before_site, was_asked = self.screen, self._asked
                 self._open_site(mark, cancelled)
+                if self._asked != was_asked and self._asked == "count":
+                    self._look_again()
+                    if not self.screen.hidden:   # a protected app is refused below by _refused(value)
+                        self._find_again(before_site, [], {}, cancelled)
             lines, where = "\n" in text or "\r" in text, self._runs(control)
             ran = submit or lines and where != "agent"   # there they are lines of one order
             if where == "terminal" and self._after_escape() and text:
@@ -2788,7 +2837,7 @@ class Driver:
                 if (domain := self.policy.blocked_domain_in(url)) is not None:
                     return {"ok": False, "refused": True, "error": off_limits(domain)}
                 if shows:
-                    self._open_site(_mark(args), cancelled)
+                    self._open_site(_mark(args), cancelled, from_url=True)
             before, wait = front_windows(self.call), _mark(args).get("wait", PAGE_WAIT)
             if re.match(r"(?i)^ms-settings:", url):  # a Windows settings pane, opened by the system itself
                 if self.platform != "win32" or not hasattr(os, "startfile"):

@@ -106,7 +106,7 @@ def test_with_no_clipboard_a_web_spreadsheet_still_goes_down_the_cells(monkeypat
 def test_a_terminal_takes_no_ctrl_v_so_its_lines_are_typed(clipboard, app, more):
     d, calls, *_ = make(app, "Terminal", [])
     run(d, ("type_text", {"text": "cd /tmp\nls", **more}))
-    assert calls == [{"action": "type", "text": "cd /tmp\nls"}]
+    assert [c for c in calls if c["action"] not in ("capture", "list_windows")] == [{"action": "type", "text": "cd /tmp\nls"}]
 
 
 def test_an_app_whose_name_only_looks_like_a_terminal_s_is_pasted_into(clipboard):

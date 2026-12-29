@@ -18,6 +18,7 @@ import atexit
 import base64
 import inspect
 import json
+import ntpath
 import os
 import re
 import secrets
@@ -32,7 +33,7 @@ import threading
 import time
 import unicodedata
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Optional
 
 from .i18n import lang as default_lang
@@ -460,6 +461,177 @@ def _stt_temp_root() -> Path:
     root = Path(tempfile.gettempdir()) / "talaria-stt"
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+_STOP_ONLY_RE = re.compile(r"^(?:stop|stopp|stoppe|arrete|arreter|para|halt)$")
+_WIN_MIC_CONSENT = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+_FILETIME_SLACK = 50_000_000   # 5 seconds in 100 ns FILETIME ticks
+
+
+def is_stop_command(text: str) -> bool:
+    """True for a standalone stop command in FR/EN/ES/DE (aligned with companion words.js, preserves digits/non-ASCII)."""
+    folded = unicodedata.normalize("NFKD", str(text or "").replace("ß", "ss").replace("ẞ", "ss"))
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch)).lower()
+    cleaned = re.sub(r"[\s.,!?;:\"'«»()\-]+", " ", folded).strip()
+    return bool(cleaned and _STOP_ONLY_RE.fullmatch(cleaned))
+
+
+def _norm_win_path(raw: str) -> str:
+    s = str(raw or "").strip().replace("/", "\\")
+    return ntpath.normcase(ntpath.normpath(s)) if s else ""
+
+
+def _win_live_processes() -> tuple[dict[str, int], dict[str, int]]:
+    """Return (by_exe_path -> earliest_create_filetime, by_pkg_family -> earliest_create_filetime) via Win32 ctypes."""
+    if sys.platform != "win32":
+        return {}, {}
+    try:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        class _PE32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        class _FT(ctypes.Structure):
+            _fields_ = [("lo", wintypes.DWORD), ("hi", wintypes.DWORD)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PE32)]
+        k32.Process32FirstW.restype = wintypes.BOOL
+        k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PE32)]
+        k32.Process32NextW.restype = wintypes.BOOL
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE, ctypes.POINTER(_FT), ctypes.POINTER(_FT), ctypes.POINTER(_FT), ctypes.POINTER(_FT)]
+        k32.GetProcessTimes.restype = wintypes.BOOL
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        get_pkg = getattr(k32, "GetPackageFamilyName", None)
+        if get_pkg is not None:
+            get_pkg.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR]
+            get_pkg.restype = wintypes.LONG
+
+        invalid_h = ctypes.c_void_p(-1).value
+        snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == invalid_h:
+            return {}, {}
+
+        pe = _PE32()
+        pe.dwSize = ctypes.sizeof(pe)
+        by_exe: dict[str, int] = {}
+        by_pkg: dict[str, int] = {}
+        buf = ctypes.create_unicode_buffer(1024)
+        pbuf = ctypes.create_unicode_buffer(256)
+        try:
+            ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+            while ok:
+                pid = int(pe.th32ProcessID)
+                if pid > 4:
+                    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                    if h:
+                        try:
+                            ct, et, kt, ut = _FT(), _FT(), _FT(), _FT()
+                            if k32.GetProcessTimes(h, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)):
+                                cft = (int(ct.hi) << 32) | int(ct.lo)
+                                sz = wintypes.DWORD(len(buf))
+                                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(sz)):
+                                    np = _norm_win_path(buf.value)
+                                    if np and (np not in by_exe or cft < by_exe[np]):
+                                        by_exe[np] = cft
+                                if get_pkg is not None:
+                                    psz = wintypes.DWORD(len(pbuf))
+                                    if get_pkg(h, ctypes.byref(psz), pbuf) == 0 and pbuf.value:
+                                        pk = pbuf.value.casefold()
+                                        if pk not in by_pkg or cft < by_pkg[pk]:
+                                            by_pkg[pk] = cft
+                        finally:
+                            k32.CloseHandle(h)
+                ok = k32.Process32NextW(snap, ctypes.byref(pe))
+        finally:
+            k32.CloseHandle(snap)
+        return by_exe, by_pkg
+    except Exception:
+        return {}, {}
+
+
+def other_mic_user(
+    *,
+    self_paths: Any = (),
+    _winreg_mod: Any = None,
+    _live_procs: Optional[Callable[[], tuple[dict[str, int], dict[str, int]]]] = None,
+    _platform: Optional[str] = None,
+) -> str:
+    """Return another live app's short name if it holds the Windows microphone (excluding Talaria's exact paths
+    and crashed stale ConsentStore entries), or '' when idle / non-Windows / unavailable (fail-open)."""
+    plat = sys.platform if _platform is None else _platform
+    if plat != "win32":
+        return ""
+    try:
+        wr = _winreg_mod
+        if wr is None:
+            import winreg as wr  # noqa: PLC0415
+        excluded = {_norm_win_path(sys.executable)}
+        for raw in (self_paths or ()):
+            np = _norm_win_path(str(raw))
+            if np:
+                excluded.add(np)
+        excluded.discard("")
+
+        candidates: list[tuple[bool, str, int]] = []  # (is_packaged, key_or_norm_path, start_ft)
+        for is_pkg, sub_path in ((True, _WIN_MIC_CONSENT), (False, _WIN_MIC_CONSENT + r"\NonPackaged")):
+            try:
+                with wr.OpenKey(wr.HKEY_CURRENT_USER, sub_path) as root:
+                    i = 0
+                    while True:
+                        try:
+                            name = wr.EnumKey(root, i)
+                            i += 1
+                        except OSError:
+                            break
+                        if is_pkg and name == "NonPackaged":
+                            continue
+                        try:
+                            with wr.OpenKey(root, name) as sk:
+                                start_ft, _ = wr.QueryValueEx(sk, "LastUsedTimeStart")
+                                stop_ft, _ = wr.QueryValueEx(sk, "LastUsedTimeStop")
+                                if int(start_ft) > 0 and int(stop_ft) == 0:
+                                    if is_pkg:
+                                        candidates.append((True, name, int(start_ft)))
+                                    else:
+                                        exe_path = _norm_win_path(name.replace("#", "\\"))
+                                        if exe_path and exe_path not in excluded:
+                                            candidates.append((False, exe_path, int(start_ft)))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+        if not candidates:
+            return ""
+        by_exe, by_pkg = (_live_procs or _win_live_processes)()
+        for is_pkg, key_or_path, start_ft in candidates:
+            if is_pkg:
+                pk = key_or_path.casefold()
+                proc_ft = by_pkg.get(pk)
+                if proc_ft is not None and start_ft >= proc_ft - _FILETIME_SLACK:
+                    return key_or_path.split("_", 1)[0]
+            else:
+                proc_ft = by_exe.get(key_or_path)
+                if proc_ft is not None and start_ft >= proc_ft - _FILETIME_SLACK:
+                    return PureWindowsPath(key_or_path).stem
+        return ""
+    except Exception:
+        return ""
 
 
 def cancel_active() -> None:

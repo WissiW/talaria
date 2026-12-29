@@ -1120,3 +1120,155 @@ def test_brain_serve_warm_triggers_local_voice_only_in_local_mode_and_stops_serv
     assert warm_calls == [] and stop_calls[0] == 1
     _run_mode("local", True)
     assert warm_calls == ["local"] and stop_calls[0] == 2
+
+
+def test_other_mic_user_handles_self_exclusion_packaged_apps_and_stale_crashes():
+    class _FakeKey:
+        def __init__(self, tree):
+            self.tree = tree
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    class _FakeWinReg:
+        HKEY_CURRENT_USER = object()
+        def __init__(self, roots):
+            self.roots = roots
+        def OpenKey(self, base, sub):
+            if base is self.HKEY_CURRENT_USER:
+                if sub not in self.roots:
+                    raise FileNotFoundError(sub)
+                return _FakeKey(self.roots[sub])
+            if sub not in base.tree:
+                raise FileNotFoundError(sub)
+            return _FakeKey(base.tree[sub])
+        def EnumKey(self, key, i):
+            ks = list(key.tree.keys())
+            if i >= len(ks):
+                raise OSError("end")
+            return ks[i]
+        def QueryValueEx(self, key, name):
+            if name not in key.tree:
+                raise FileNotFoundError(name)
+            return key.tree[name], 11
+
+    base_root = local_voice._WIN_MIC_CONSENT
+    np_root = base_root + r"\NonPackaged"
+    my_electron = r"C:\Apps\Talaria\electron.exe"
+    other_electron = r"C:\Apps\Slack\electron.exe"
+    zoom_exe = r"C:\Apps\Zoom\Zoom.exe"
+
+    # 1. Talaria's own exact electron.exe path is excluded BEFORE scanning live processes (0 scans on self-only!).
+    scans = [0]
+    wr_self = _FakeWinReg({
+        base_root: {"NonPackaged": {}},
+        np_root: {my_electron.replace("\\", "#"): {"LastUsedTimeStart": 200_000_000_000, "LastUsedTimeStop": 0}},
+    })
+    assert local_voice.other_mic_user(
+        self_paths=(my_electron,), _winreg_mod=wr_self,
+        _live_procs=lambda: (scans.__setitem__(0, scans[0] + 1) or ({}, {})), _platform="win32",
+    ) == ""
+    assert scans[0] == 0
+
+    # 1b. Crashed stale Zoom entry (start < proc_create) is ignored!
+    wr1 = _FakeWinReg({
+        base_root: {"NonPackaged": {}},
+        np_root: {
+            my_electron.replace("\\", "#"): {"LastUsedTimeStart": 200_000_000_000, "LastUsedTimeStop": 0},
+            zoom_exe.replace("\\", "#"): {"LastUsedTimeStart": 100_000_000_000, "LastUsedTimeStop": 0},
+        },
+    })
+    live1 = lambda: (
+        {local_voice._norm_win_path(my_electron): 190_000_000_000,
+         local_voice._norm_win_path(zoom_exe): 180_000_000_000},  # relaunched AFTER old crash!
+        {},
+    )
+    assert local_voice.other_mic_user(self_paths=(my_electron,), _winreg_mod=wr1, _live_procs=live1, _platform="win32") == ""
+
+    # 2. A DIFFERENT electron.exe at another path IS detected (not excluded by bare filename!).
+    wr2 = _FakeWinReg({
+        base_root: {},
+        np_root: {
+            my_electron.replace("\\", "#"): {"LastUsedTimeStart": 200_000_000_000, "LastUsedTimeStop": 0},
+            other_electron.replace("\\", "#"): {"LastUsedTimeStart": 200_000_000_000, "LastUsedTimeStop": 0},
+        },
+    })
+    live2 = lambda: (
+        {local_voice._norm_win_path(my_electron): 190_000_000_000,
+         local_voice._norm_win_path(other_electron): 195_000_000_000},
+        {},
+    )
+    assert local_voice.other_mic_user(self_paths=(my_electron,), _winreg_mod=wr2, _live_procs=live2, _platform="win32").lower() == "electron"
+
+    # 3. Packaged MSIX Microsoft Teams IS detected when live, ignored when not running.
+    wr3 = _FakeWinReg({
+        base_root: {"MSTeams_8wekyb3d8bbwe": {"LastUsedTimeStart": 200_000_000_000, "LastUsedTimeStop": 0}},
+        np_root: {},
+    })
+    assert local_voice.other_mic_user(_winreg_mod=wr3, _live_procs=lambda: ({}, {}), _platform="win32") == ""
+    assert local_voice.other_mic_user(_winreg_mod=wr3, _live_procs=lambda: ({}, {"msteams_8wekyb3d8bbwe": 195_000_000_000}), _platform="win32") == "MSTeams"
+
+    # 4. Non-Windows & OS errors fail open (return "").
+    assert local_voice.other_mic_user(_winreg_mod=wr3, _live_procs=lambda: ({}, {"msteams_8wekyb3d8bbwe": 195_000_000_000}), _platform="linux") == ""
+    assert local_voice.other_mic_user(_winreg_mod=object(), _platform="win32") == ""
+
+    # 5. Standalone stop works in 4 languages; digits/non-ASCII/phrases are rejected.
+    for w in ("stop", "Stop!", "stoppe", "arrête", "Arrête.", "para", "stopp", "halt"):
+        assert local_voice.is_stop_command(w) is True
+    for w in ("stop 2", "stop 你好", "detente", "stop the music", "open settings", "don't stop"):
+        assert local_voice.is_stop_command(w) is False
+
+
+def test_brain_serve_hands_free_drops_when_mic_busy_but_keeps_stop_and_push_to_talk(monkeypatch):
+    monkeypatch.setattr(brain, "hermes_tool_schemas", lambda: [])
+    monkeypatch.setattr(brain, "profile_memory", lambda: "")
+    texts = iter(["Open Notes", "Arrête!", "Open Notes"])
+    monkeypatch.setattr(local_voice, "transcribe_b64", lambda *a, **k: {"ok": True, "text": next(texts), "ms": 10, "engine": "whisper"})
+    monkeypatch.setattr(local_voice, "other_mic_user", lambda self_paths=(): "MSTeams")
+
+    emitted: list[dict] = []
+    q: queue.Queue = queue.Queue()
+
+    class _Out:
+        def write(self, s):
+            emitted.append(json.loads(s))
+            return len(s)
+        def flush(self): pass
+
+    def _feed():
+        while True:
+            item = q.get()
+            if item is None: return
+            yield item
+
+    def _wait_ref(ref: str):
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not any(m.get("type") == "transcribed" and m.get("ref") == ref for m in emitted):
+            time.sleep(0.02)
+
+    th = threading.Thread(
+        target=brain.serve,
+        args=(lambda k, d=None: {"live_engine": "local", "local_tts": "off"}.get(k, d),),
+        kwargs=dict(stdin=_feed(), stdout=_Out(), complete=lambda *a, **k: NS(content="", tool_calls=[]),
+                    dispatch=lambda n, a: "{}"),
+        daemon=True,
+    )
+    th.start()
+    try:
+        # 1. Hands-free normal command while Teams holds mic -> dropped with mic_busy!
+        q.put(json.dumps({"type": "transcribe", "ref": "r1", "audio": "UjE=", "lang": "fr", "hands_free": True}) + "\n")
+        _wait_ref("r1")
+        # 2. Hands-free standalone "Arrête!" while Teams holds mic -> ALLOWED!
+        q.put(json.dumps({"type": "transcribe", "ref": "r2", "audio": "UjE=", "lang": "fr", "hands_free": True}) + "\n")
+        _wait_ref("r2")
+        # 3. Push-to-talk (hands_free=False) while Teams holds mic -> ALLOWED!
+        q.put(json.dumps({"type": "transcribe", "ref": "r3", "audio": "UjE=", "lang": "fr", "hands_free": False}) + "\n")
+        _wait_ref("r3")
+        q.put(json.dumps({"type": "quit"}) + "\n")
+        q.put(None)
+    finally:
+        th.join(timeout=4)
+
+    by_ref = {m["ref"]: m for m in emitted if m.get("type") == "transcribed"}
+    assert by_ref["r1"]["text"] == "" and by_ref["r1"].get("dropped") == "mic_busy" and by_ref["r1"].get("by") == "MSTeams"
+    assert by_ref["r2"]["text"] == "Arrête!" and by_ref["r2"].get("stop_only") is True and "dropped" not in by_ref["r2"]
+    assert by_ref["r3"]["text"] == "Open Notes" and "dropped" not in by_ref["r3"] and not by_ref["r3"].get("stop_only")

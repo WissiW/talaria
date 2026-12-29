@@ -582,7 +582,13 @@ class Session {
     }
     this.holdLocalCountdown()
     const asking = Boolean(this.promptSuppressed() || (this.localTake && (this.localTake.ask || this.localTake.promptOff)))
-    this.brain.send({ type: 'transcribe', ref, audio, lang: String(payload.lang || ''), asking, ...(this.id ? { session: this.id } : {}) })
+    const handsFree = !this.localPushToTalk
+    const selfExe = (typeof process !== 'undefined' && process && process.execPath) ? String(process.execPath) : ''
+    this.brain.send({
+      type: 'transcribe', ref, audio, lang: String(payload.lang || ''), asking, hands_free: handsFree,
+      ...(selfExe ? { self_exe: selfExe } : {}),
+      ...(this.id ? { session: this.id } : {}),
+    })
     const mineGen = this.localGen
     this.later(() => {
       if (this.localGen === mineGen && this.localRef === ref) {
@@ -1220,6 +1226,13 @@ class Session {
         }
         const words = String(message.text || '').trim()
         if (!words || this.phase !== 'live') break
+        if (message.stop_only) {
+          if (this.countdown || this.active) {
+            if (this.stopsOne(words)) this.stopAgent()
+            this.cancelCurrent({ said: true })
+          }
+          break
+        }
         const c = this.countdown
         if (c) {
           if (isRefusal(words) || isStop(words)) {

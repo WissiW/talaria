@@ -4242,6 +4242,16 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
                 res = local_voice.transcribe_b64(audio_b64, setting, language=language, cancelled=lambda: _voice_stale(my_epoch), **extra)
             except Exception as exc:  # noqa: BLE001 - reported back to companion
                 res = {"ok": False, "error": live_rtc._scrub(exc)}
+            if res.get("ok") and message.get("hands_free") is True:
+                text_out = str(res.get("text") or "")
+                if text_out:
+                    self_exe = str(message.get("self_exe") or "")
+                    busy_by = local_voice.other_mic_user(self_paths=(self_exe,) if self_exe else ())
+                    if busy_by:
+                        if local_voice.is_stop_command(text_out):
+                            res = {**res, "stop_only": True}
+                        else:
+                            res = {**res, "text": "", "dropped": "mic_busy", "by": busy_by}
             if not res.get("ok") and res.get("error"):
                 res = {**res, "error": live_rtc._scrub(str(res["error"]))}
             with voice_state_lock:

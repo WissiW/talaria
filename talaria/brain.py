@@ -484,6 +484,7 @@ MAX_PLAN = 6
 URGED = 2   # after that many reminders with nothing further done, the model is believed
 AFTER = "Écran après ces actions."   # opens the message that brings the screen back,
 NOT_SHOWN = "Pas de nouvelle capture de l'écran après ces actions."   # or, when it cannot be shown, says so
+SAME_IMAGE = "Image d'écran identique à la précédente."   # exact-byte match with the previous screenshot in this turn
 
 
 def _stages(raw: Any) -> list[str]:
@@ -1634,29 +1635,46 @@ class Brain:
         return {**call, "args": args}
 
     @staticmethod
-    def _strip_images(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _strip_images(turn: list[dict[str, Any]], *, keep_idx: Optional[int] = None) -> list[dict[str, Any]]:
         """The turn as the model gets it. Only the latest screen is whole: of those before, the picture goes (~3k
         tokens each) and so do the numbers, which mean nothing any more; the texts no later screen repeats stay, so what
-        was read in one app is still there to be written in another. Block by block: the user's words stay apart from
-        Talaria's notes, and from what was on a screen."""
+        was read in one app is still there to be written in another. When `keep_idx` names an unchanged earlier frame
+        (identical screenshot AND identical controls), that message stays untouched so the prompt prefix stays intact."""
         out, seen, rank = list(turn), set(), 0   # rank 0: the screen in front
         for i in range(len(turn) - 1, -1, -1):
             parts = turn[i]["content"] if isinstance(turn[i].get("content"), list) else []
+            if keep_idx is not None and i > keep_idx:
+                # Active unchanged-frame follow-up: drop any older SAME_IMAGE markers only if we're below keep_idx later.
+                continue
+            if keep_idx is not None and i == keep_idx:
+                # Keep the active unchanged frame byte-for-byte intact (both controls and image) for cache prefix stability.
+                lists = [p["text"] for p in parts if p.get("type") == "text" and p.get("text", "").startswith(CONTROLS_MARK)]
+                seen.update(text for listing in lists for text in _texts(listing))
+                rank = 1
+                continue
             lists = [p["text"] for p in parts if p.get("type") == "text" and p.get("text", "").startswith(CONTROLS_MARK)]
             picture = any(p.get("type") == "image_url" for p in parts)
             if not lists and not picture:
                 if any(p.get("text") == NOT_SHOWN for p in parts):   # a protected app, or nothing new taken: the older ones are not in front
                     rank = max(rank, 1)
+                if rank and any(p.get("_same_image") for p in parts):
+                    cleaned = [p for p in parts if not p.get("_same_image")]
+                    out[i] = {**turn[i], "content": cleaned}
                 continue
             texts = [text for listing in lists for text in _texts(listing)]
             if rank:
                 kept = " · ".join(dict.fromkeys(t for t in texts if t not in seen))[:EARLIER_CHARS] if rank <= EARLIER_SCREENS else ""
-                blocks = [*(p["text"] for p in parts if p.get("type") == "text" and p.get("text") and p["text"] not in lists),
+                blocks = [*(p["text"] for p in parts if p.get("type") == "text" and p.get("text") and p["text"] not in lists and not p.get("_same_image")),
                           *(["[capture d'écran retirée]"] if picture else []),
                           *([f"[Lu sur cet écran, qui n'est plus affiché : {kept}]"] if kept else [])]
                 out[i] = {**turn[i], "content": [{"type": "text", "text": text} for text in blocks]}
             seen.update(texts)
             rank += 1
+        # Strip internal _same_image marker tag from wire payloads without mutating raw `turn`.
+        for idx, msg in enumerate(out):
+            content = msg.get("content")
+            if isinstance(content, list) and any("_same_image" in p for p in content):
+                out[idx] = {**msg, "content": [{k: v for k, v in p.items() if k != "_same_image"} for p in content]}
         return out
 
     def run(self, task: dict[str, Any], send: Callable[[dict[str, Any]], None],
@@ -1688,14 +1706,20 @@ class Brain:
             first.append({"type": "text", "text": apps})
         if task.get("note"):  # the screen is hidden, or could not be read
             first.append({"type": "text", "text": _cut(safety.cover(str(task["note"])), 500)})
-        if task.get("elements"):
-            first.append({"type": "text", "text": _on_screen(task["elements"])})
+        first_elements = _on_screen(task["elements"]) if task.get("elements") else ""
+        if first_elements:
+            first.append({"type": "text", "text": first_elements})
         if task.get("background"):  # the named app, open behind: its controls, for a plan in one reply
             first.append({"type": "text", "text": _cut(_on_screen(task["background"]), 4000)})
         if (explained := _covers(first) or bool(task.get("covered"))):
             first.append({"type": "text", "text": covered_note()})
+        # Active frame: (mime, b64, normalized_elements, turn_index) — only dedup when BOTH image and controls match.
+        last_frame: Optional[tuple[str, str, str, int]] = None
+        keep_idx: Optional[int] = None
         if task.get("image"):
-            first.append(_image_part(task["image"], str(task.get("mime") or "image/jpeg")))
+            mime = str(task.get("mime") or "image/jpeg")
+            first.append(_image_part(task["image"], mime))
+            last_frame = (mime, str(task["image"]), first_elements, 0)
             self.looked = True
         turn: list[dict[str, Any]] = [{"role": "user", "content": first}]
         screen_before: str = ""
@@ -1747,7 +1771,7 @@ class Brain:
                     last["content"].insert(0, {"type": "text", "text": said_now})
                 else:  # after a Hermes tool's answer: the words come as the user's own message
                     turn.append({"role": "user", "content": [{"type": "text", "text": said_now}]})
-            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn)]
+            messages = [self.system, *self.history[-HISTORY_TURNS * 4:], *self._strip_images(turn, keep_idx=keep_idx)]
             self.further = False
             try:
                 wire_calls, said, streamed = self._ask(messages, task_id, send, choice)
@@ -2001,16 +2025,33 @@ class Brain:
                 follow.append({"type": "text", "text": _cut(safety.cover(str(answer["note"])), 500)})
             if answer.get("context"):   # the Mac app's: what is in front now
                 self._in_front(answer["context"])
-            if answer.get("elements"):
-                follow.append({"type": "text", "text": _on_screen(answer["elements"])})
+            cur_elements = _on_screen(answer["elements"]) if answer.get("elements") else ""
+            same_frame = (
+                bool(answer.get("image"))
+                and last_frame is not None
+                and (str(answer.get("mime") or "image/jpeg"), str(answer["image"]), cur_elements) == last_frame[:3]
+            )
+            if cur_elements:
+                if not same_frame:
+                    follow.append({"type": "text", "text": cur_elements})
                 self._see(answer["elements"], screen=True)
             if self.notes:  # words the user said after the request left, or what the Mac reported meanwhile
                 follow += self._noted()
             if not explained and (explained := _covers([*(m for m in turn if m["role"] == "tool"), *follow]) or bool(answer.get("covered"))):
                 follow.append({"type": "text", "text": covered_note()})
             if answer.get("image"):
-                follow.append(_image_part(answer["image"], str(answer.get("mime") or "image/jpeg")))
+                mime = str(answer.get("mime") or "image/jpeg")
+                if same_frame and last_frame is not None:
+                    follow.append({"type": "text", "text": SAME_IMAGE, "_same_image": True})
+                    keep_idx = last_frame[3]
+                else:
+                    follow.append(_image_part(answer["image"], mime))
+                    last_frame = (mime, str(answer["image"]), cur_elements, len(turn))
+                    keep_idx = None
                 self.looked = True
+            else:
+                last_frame = None
+                keep_idx = None
             turn.append({"role": "user", "content": follow})
         asked = spoken("too_long")
         stopped("trop d'étapes", asked)

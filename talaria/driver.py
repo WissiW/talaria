@@ -116,6 +116,8 @@ _QUICK_KEYS = frozenset({
     "kp_enter", "num_enter", "numpad_enter",
 })
 _QUICK_POLLS = (0.15, 0.45)
+_WAIT_POLL = 0.25   # interval between AX reads for semantic wait (avoids pegging Electron/UIA threads)
+_WAIT_MAX_COND = 10.0   # cap when wait has an explicit until / until_gone condition (plain wait stays 5.0 s)
 _QUICK_NOTE = ("Could not confirm a change after this action (normal for a checkbox, toggle or multi-step batch): "
                "check the screen before repeating it or saying it is done.")
 
@@ -1443,6 +1445,63 @@ class Driver:
         finally:
             with self._warm_lock:
                 self._warming = False
+
+    def _screen_has(self, needle: str, *, for_gone: bool = False, start_app: str = "") -> Optional[bool]:
+        """Checks a fresh filtered accessibility read for `needle` (accent-folded, after safety.cover masking).
+        Returns None on any capture error, empty/protected screen, or (for until_gone) incomplete/switched screen."""
+        raw = self._controls_now()
+        if not raw or self.screen.hidden or not self.screen.controls:
+            return None
+        if for_gone and start_app and self.screen.app and self.screen.app != start_app:
+            return None
+        want = fold(needle)
+        if not want:
+            return None
+        if want in fold(cover(self.screen.title or "")):
+            return True
+        covered, _ = self.screen._cover()
+        if any(want in fold(label) for label in covered.values()):
+            return True
+        if for_gone and not self.screen.whole:
+            if self.screen.missing or (self.screen.cut and len(needle) > self.screen.cut):
+                return None
+        return False
+
+    def _wait_for(self, seconds: float, cancelled: Callable[[], bool], *,
+                  until: str = "", until_gone: str = "") -> dict[str, Any]:
+        """Polls the filtered accessibility tree until `until` appears or `until_gone` is absent on two
+        consecutive valid reads (or `seconds` elapses / request is cancelled)."""
+        start = self.clock()
+        deadline = start + seconds
+        start_app = "" if self.screen.hidden else (self.screen.app or "")
+        absent_streak = 0
+        matched = False
+        while not cancelled():
+            present = self._screen_has(until or until_gone, for_gone=bool(until_gone), start_app=start_app)
+            if not start_app and not self.screen.hidden and self.screen.app:
+                start_app = self.screen.app
+            if until:
+                if present is True:
+                    matched = True
+                    break
+            elif present is False:
+                absent_streak += 1
+                if absent_streak >= 2:
+                    matched = True
+                    break
+            else:
+                absent_streak = 0
+            if cancelled():
+                break
+            left = deadline - self.clock()
+            if left <= 0:
+                break
+            self.sleep(min(_WAIT_POLL, left))
+        self._moved = None
+        waited = round(self.clock() - start, 1)
+        if matched:
+            return {"ok": True, "waited": waited, "matched": True}
+        return {"ok": False, "waited": waited, "matched": False, "error": "Condition not met in time: look at the screen."}
 
     def look(self) -> dict[str, Any]:
         """What the brain is shown: the controls of the window in front (computer_use, accessibility only: fast, no
@@ -2800,6 +2859,17 @@ class Driver:
             self.browser(url)
             return {"ok": True, "opened": url, **_seen_there(self._address_in_front(before, True, wait))}
         if name == "wait":
+            raw_until, raw_gone = args.get("until"), args.get("until_gone")
+            if (raw_until is not None and not isinstance(raw_until, str)) or \
+                    (raw_gone is not None and not isinstance(raw_gone, str)):
+                return {"ok": False, "error": "until and until_gone must be text."}
+            until = (raw_until or "").strip()
+            until_gone = (raw_gone or "").strip()
+            if until and until_gone:
+                return {"ok": False, "error": "Give either until or until_gone, not both."}
+            if until or until_gone:
+                seconds = max(0.2, min(float(args.get("seconds") or 5), _WAIT_MAX_COND))
+                return self._wait_for(seconds, cancelled, until=until, until_gone=until_gone)
             seconds = max(0.2, min(float(args.get("seconds") or 1), 5.0))
             return {"ok": True, "waited": round(self._until_settled(seconds, cancelled), 1)}
         if name == "read":

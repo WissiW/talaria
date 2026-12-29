@@ -660,6 +660,8 @@ SET_SOUND = {"type": "function", "function": {
         "more": {"type": "boolean", "description": "true when the request asks for something else too"}}}}}
 
 
+WAIT_UNTIL_FIELD = {"type": "string", "description": "Optional text or control label to wait to appear on screen before returning early (up to seconds, max 10)"}
+WAIT_GONE_FIELD = {"type": "string", "description": "Optional text or control label to wait to disappear from screen before returning early (up to seconds, max 10)"}
 AGENDA = "_agenda"  # a `read` of the user's calendar: done here, with the app or a linked account (agenda.py), and never by the hands
 AGENDA_RULE = """- What is in the user's calendar (« je suis libre vendredi ? », « j'ai quoi lundi matin ? »): one `read` step with `agenda`, the two \
 times it is about, and `say` with {read} where the events go, e.g. say="Vendredi : {read}." They are told to the user and never shown \
@@ -1461,6 +1463,17 @@ class Brain:
         for one in self.off:
             content = content.replace(one, "")
         self.system = {"role": "system", "content": content}
+
+    def offer_wait_for(self) -> None:
+        """Windows and Linux: `wait` can also poll locally for a label to appear (`until`) or vanish (`until_gone`)."""
+        for tool in self.tools:
+            if tool["function"]["name"] == "wait":
+                props = dict(tool["function"]["parameters"]["properties"])
+                if "seconds" in props:
+                    props["seconds"] = {**props["seconds"], "description": "0.2 to 5, or up to 10 with until or until_gone."}
+                props["until"] = WAIT_UNTIL_FIELD
+                props["until_gone"] = WAIT_GONE_FIELD
+                tool["function"]["parameters"] = {**tool["function"]["parameters"], "properties": props}
 
     def offer_calendar(self, read: Callable[..., list[agenda.Event]]) -> None:
         """`read` takes `agenda`, from now on: the user's calendar can be read."""
@@ -4213,6 +4226,7 @@ def _serve(setting: Callable[[str, Any], Any], calls: Calls, *, stdin: Any = Non
         if task is None or brain.plain(task, send):
             pass   # done behind, a gesture, or a plain question
         elif driver is not None:
+            brain.offer_wait_for()
             if not task.get("image"):
                 task = {**task, **driver.look()}
             brain.front = (driver.screen.app, driver.screen.title)

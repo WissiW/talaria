@@ -2500,8 +2500,10 @@ REACHES = ("mail", "messages", "calendar", "files")
 USE_SCREEN = {"type": "function", "function": {
     "name": "use_screen", "description": "The request needs the screen: they are asked whether you may use it, and it starts there with a yes. Ends the request.",
     "parameters": {"type": "object", "properties": {"reach": {
-        "type": "string", "enum": ["", *REACHES], "description": "When it is only to read something of theirs that you cannot reach from here: what. \"\" for anything else."}},
-        "required": ["reach"]}}}
+        "type": "string", "enum": ["", *REACHES], "description": "When it is only to read something of theirs that you cannot reach from here: what. \"\" for anything else."},
+        "only_opens": {"type": "boolean", "description": "True when all they ask you is to open one app, site or settings page, whatever they say around it (to somebody "
+                                                         "beside them, a hesitation): it opens at once. False as soon as anything else is to be done."}},
+        "required": ["reach", "only_opens"]}}}
 BEHIND_STEPS = 12
 SHOW_THERE = {"type": "function", "function": {
     "name": "show_there", "description": "Draws a frame around these, in the window they look at. Nothing is pressed nor opened.",
@@ -2641,6 +2643,7 @@ class Behind(Brain):
         self.history, self.notes, self.picture = [], [], None
         self.seen = self.asks = ""
         self.looked, self.recalled, self.words = False, bool(before.get("personal")), text
+        self.window, self.at_once = window, True   # at_once: the model has only read their words
         self.answering(before)
 
         def tell(message: dict[str, Any]) -> None:
@@ -2771,7 +2774,18 @@ class Behind(Brain):
     def _open(self, text: str, task_id: str, here: Optional[bool], window: dict[str, str], agreed: str = "") -> None:
         """Only something to open, and it is there: at once, with neither the screen nor the model. Anything else goes on. `here`: "opens", above.
         `agreed`: the app they said yes to."""
-        gesture = gestures.parse(text, os.environ.get("TALARIA_LANG") or "en") or {}
+        code = os.environ.get("TALARIA_LANG") or "en"
+        gesture, said = gestures.parse(text, code) or {}, gestures.aside(text, code)
+        if not agreed and said and said != gesture:   # « ouvre ma calculatrice »: the model tells first whether that is all, and an app
+            return
+        self._opens(gesture, text, task_id, here, window, agreed)
+
+    def _open_aside(self, task_id: str) -> None:
+        """The same, said among other words: the model tells that nothing else is asked, and what to open is read in their words, never in its own."""
+        if gesture := gestures.aside(self.words, os.environ.get("TALARIA_LANG") or "en"):
+            self._opens(gesture, self.words, task_id, True, self.window)
+
+    def _opens(self, gesture: dict[str, Any], text: str, task_id: str, here: Optional[bool], window: dict[str, str], agreed: str = "") -> None:
         opens = here is not None and gesture.get("do") == "open"
         call = self._opener(gesture, window) if opens and self.driver else None
         if opens and self.driver and not call and (app := agreed or self._heard(gesture, text)):
@@ -2843,7 +2857,10 @@ class Behind(Brain):
         name, args = call["name"], call["args"] if isinstance(call["args"], dict) else {}
         if name not in self.local:   # Hermes would run any tool of its own by its name
             return json.dumps({"ok": False, "error": f"There is no {name} here: you have no hands. use_screen if the request needs the screen."})
+        at_once, self.at_once = self.at_once, False
         if name == "use_screen":
+            if at_once and args.get("only_opens") is True:
+                self._open_aside(task_id)
             reach = str(args.get("reach") or "")
             raise _Over({"needs": "screen", **({"reach": reach} if reach in REACHES else {})})
         if name == "ask_agent":

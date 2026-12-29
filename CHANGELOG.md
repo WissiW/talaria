@@ -15,6 +15,8 @@ What changes for the person using Talaria, version by version. Dates are when th
 - A yes is for the exact text shown, whole and to the letter: if the message changes after the question, nothing is sent.
 - A command counts as yours only when it is word for word what you said; any other is shown for three seconds.
 - The app works for one Hermes profile, with its keys, its history and its agent. Its page moves it to another one.
+- With the key held, "well, I'd like you to open my calculator", said in the middle of other words, opens it without asking for a yes.
+- Talaria no longer says that it turned the microphone off: only its button does that, and it now tells you so.
 - Windows: a page is opened without the keys Hermes holds, as was already so on a Mac and on Linux.
 - Needs Hermes 1.0.8 or later.
 

@@ -570,6 +570,23 @@ def parse(text: Any, language: str = "fr") -> Optional[Gesture]:
     return _read(text, language)[0]
 
 
+MINE = {"fr": "mon|ma|mes", "en": "my", "es": "mi|mis", "de": "mein|meine|meinen"}
+
+
+def aside(text: Any, language: str = "fr") -> Optional[Gesture]:
+    """What to open, when it is the end of a longer sentence: « Tiens, j'aimerais bien que tu ouvres ma calculatrice ». For whoever knows that they
+    ask for nothing else, and that « mes notes » are the app: these words alone do not tell (« À quelle heure ouvre le musée »)."""
+    said, own = fold(text), str(language or "")[:2].lower()
+    for code in sorted(T, key=lambda one: one != own):
+        verbs = [found.start() for found in re.finditer(rf"\b(?:{T[code]['open']}|{T[code]['start']}) ", said)]
+        end = re.sub(rf"^(\w+) (?:{MINE[code]}) ", rf"\1 {T[code]['art'].split('|')[0]} ", said[verbs[-1]:]) if verbs else ""
+        gesture = _opening(end, code) if end and not _never(said, code) else None
+        if gesture and gesture["do"] == "open":
+            more = {*_split(JOIN), *_split(PLACE[code]["acts"])} & {word for name in gesture.get("names", []) for word in name.split()}
+            return None if more else gesture
+    return None
+
+
 def place(text: Any, language: str = "fr") -> Optional[dict[str, Any]]:
     """« Montre-moi où est le bouton Exporter »: what to look for in the window, or None: these words ask for something else.
 

@@ -54,7 +54,9 @@ the backend works. If the user corrects you or says stop (« stop », « arrête
 immediately. The backend often starts on the user's words before you delegate and may already be done: delegate \
 anyway, and just say its result.
 
-For the sound or the music: hand it over and say nothing at all, unless the backend gives you a sentence."""
+For the sound or the music: hand it over and say nothing at all, unless the backend gives you a sentence.
+
+""" + live.MIC
 
 def _schema(node: Any) -> Any:
     """Gemini's OpenAPI-style declaration (types in capitals) → JSON Schema for Responses tools."""

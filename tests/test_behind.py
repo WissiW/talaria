@@ -874,6 +874,46 @@ def test_what_is_not_surely_there_or_not_only_an_opening_still_asks(monkeypatch,
     assert app.wait("done")["needs"] == "screen" and out == [] and len(app.asked) == 1
 
 
+ASIDE = "Voilà, et donc là tu lui parles, tu lui dis par exemple. Tiens, j'aimerais bien que tu ouvres "   # to somebody beside them, the key held
+
+
+@pytest.mark.parametrize("words, names", [(ASIDE + "ma calculatrice.", "calculatrice"), ("Bon, regarde, attends, je lui demande d'ouvrir YouTube s'il te plaît", "youtube"),
+                                          ("Ouvre ma calculatrice", "calculatrice"), ("Abre mi calculadora", "calculadora"),
+                                          ("So look, I just tell it that I would like it to open my calculator", "calculator")])
+@pytest.mark.parametrize("found", [True, False])
+def test_an_opening_said_among_other_words_needs_no_yes(monkeypatch, words, names, found):
+    """The model tells that nothing else is asked. What to open is read in their words, never in the model's."""
+    app = App(monkeypatch, reply("", ("use_screen", {"reach": "", "only_opens": True})))
+    app.ask(words, opens=words.startswith(("Ouvre", "Abre")))
+    asked = app.wait("open")
+    assert asked["id"] == "behind-1" and asked["gesture"]["do"] == "open" and names in asked["gesture"]["names"]
+    app.say(type="results", id="behind-1", opened=found)
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", **({"quiet": True} if found else {"needs": "screen"})} and len(app.asked) == 1
+
+
+def test_on_windows_and_linux_too(monkeypatch):
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": "", "only_opens": True})))
+    app.ask(ASIDE + "Notes.")
+    assert app.wait("done") == {"type": "done", "id": "behind-1", "text": "", "quiet": True} and out == ["notes"]
+
+
+@pytest.mark.parametrize("words, args", [
+    (ASIDE + "Notes et que tu écrives bonjour", {"only_opens": False}), (ASIDE + "Notes", {}),   # the model says that there is more, or says nothing
+    ("Mets-moi devant ma liste de courses", {"only_opens": True}), (ASIDE + "la porte", {"only_opens": True}),   # no verb of an opening; a thing, no app
+    (ASIDE + "Notes et écris bonjour", {"only_opens": True}), ("N'ouvre surtout pas Notes", {"only_opens": True}),   # it is wrong
+    ("Ouvre ce qu'il dit", {"only_opens": "Notes"})])
+def test_what_is_more_than_an_opening_still_waits_for_a_yes(monkeypatch, words, args):
+    app, out = opener(monkeypatch, reply("", ("use_screen", {"reach": "", **args})))
+    app.ask(words)
+    assert app.wait("done")["needs"] == "screen" and out == []
+
+
+def test_what_was_read_on_the_way_never_opens_anything_alone(monkeypatch):
+    app, out = opener(monkeypatch, reply("", ("web_search", {"query": "x"})), reply("", ("use_screen", {"reach": "", "only_opens": True})))
+    app.ask(ASIDE + "Notes")
+    assert app.wait("done")["needs"] == "screen" and out == []
+
+
 @pytest.mark.parametrize("words, how, opened", [
     ("Ouvre obsidienne", {"quiet": True}, ["obsidian"]), ("Tu peux ouvrir Metz ?", {"needs": "app", "app": "Hermes", "window": INBOX}, []),
     ("Öffne Obsidiane", {"needs": "app", "app": "Obsidian", "window": INBOX}, []), ("Abre obsidiana", {"quiet": True}, ["obsidian"])])

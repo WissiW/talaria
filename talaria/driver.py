@@ -33,8 +33,8 @@ from typing import Any, Callable, Optional
 from .companion_setup import own_environment
 from .gestures import SETTINGS
 from .i18n import short, tr
-from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, LONG_COMMAND, MARK, PAY_WORDS, PIECES, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, cover, cover_all, dialog_asks, kind,
-                     ends_line, exact, hands_over, hidden_in, identifies, is_bin, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
+from .safety import (DEFAULT_BLOCKED_APPS, DELETE_WORDS, INPUT_ACTIONS, LONG_COMMAND, MARK, PAY_WORDS, PIECES, STANDS_FOR, UNSEEN, Policy, access_asked, amounts, canon_keys, captcha_refused, cover, cover_all, dialog_asks, kind,
+                     ends_line, exact, hands_over, hidden_in, identifies, is_bin, is_captcha_control, is_code_editor, is_document, is_editor, is_screen, is_terminal, mails_in, marked, may_run, may_say, nameless,
                      names_a_thing, never_typed, no_message, off_limits, on_web, only_addresses, opens_to_all, other_icon, password_title, payment_in_pieces, pays_here, pieces_of, plain_address, presses, program, receives, risky,
                      says_enough, sends_out, site_in_front, things, titled, typed_keys, writes_to, yes_for)
 
@@ -1727,6 +1727,30 @@ class Driver:
         if not self._count(text, ASK, cancelled, self._questions, control, kind, about, to):
             raise Ended("unsent" if kind == "send" and self.wrote[2] else "no_yes")
 
+    def _hits_captcha(self, control: Optional[Control], point: Optional[list[int]], label: str = "") -> bool:
+        """True when a click / aimed type targets a CAPTCHA control directly, by label, or underneath the click point."""
+        role = control.role if control is not None else ""
+        if control is not None and is_captcha_control(control.label, role):
+            return True
+        if label and is_captcha_control(label, role):
+            return True
+        xy: Optional[tuple[float, float]] = None
+        if point is not None and len(point) == 2:
+            xy = (float(point[0]), float(point[1]))
+        elif control is not None and control.box is not None:
+            xy = (control.box[0] + control.box[2] / 2.0, control.box[1] + control.box[3] / 2.0)
+        if xy is not None:
+            px, py = xy
+            for other in self.screen.controls.values():
+                if other.box is not None:
+                    bx, by, bw, bh = other.box
+                    if bx <= px <= bx + bw and by <= py <= by + bh and is_captcha_control(other.label, other.role):
+                        return True
+        return False
+
+    def _screen_has_captcha(self) -> bool:
+        return any(is_captcha_control(c.label, c.role) for c in self.screen.controls.values())
+
     def _refused(self, cu: dict[str, Any], policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         verdict = self._verdict(cu, policy or self.policy)
         return {"ok": False, "refused": True, "error": verdict[1]} if verdict is not None and verdict[0] == "block" else None
@@ -2479,6 +2503,8 @@ class Driver:
             control, point = self._target(args)
             if control is None and point is None:
                 return {"ok": False, "error": f"“{args.get('label') or args.get('element')}” is not on the screen."}
+            if self._hits_captcha(control, point, str(args.get("label") or "")):
+                return {"ok": False, "refused": True, "error": captcha_refused()}
             button, where, sends = str(args.get("button") or "left"), self._runs(), False
             if where == "agent" and button == "left" and self._gives_order(control, str(args.get("label") or "")):
                 self._hand_over(cancelled)
@@ -2533,6 +2559,10 @@ class Driver:
             aims, point = self._target(args) if aimed else (self._box, None)
             if aimed and aims is None and point is None:   # never typed (nor sent) into whatever has the keyboard
                 return {"ok": False, "error": f"“{called or args.get('element')}” is not on the screen: nothing was typed."}
+            if aimed and self._hits_captcha(aims, point, called):
+                return {"ok": False, "refused": True, "error": captcha_refused()}
+            if not aimed and not self._field and text and not text.strip() and self._screen_has_captcha():
+                return {"ok": False, "refused": True, "error": captcha_refused()}
             if aimed and aims is not None and kind(aims.role) in ("bouton", "lien", "menu") and self._goes({"action": "click", "element": aims.index}, "none", called):
                 return {"ok": False, "error": f"“{self._told(aims.label) or called}” is a button that sends, not a field: nothing was typed."}   # what waits there would leave
             into = aims.label if aims is not None else called or self._field
@@ -2675,6 +2705,8 @@ class Driver:
                 return refused
             where, ends, combo = self._runs(), ends_line(cu["keys"]), canon_keys(cu["keys"])
             pays = ends and not _looks_for(field) or combo in ("space", "shift+space") and not field   # on a button, a space presses it too
+            if not field and (combo in ("space", "shift+space") or (self._tabbed and ends)) and self._screen_has_captcha():
+                return {"ok": False, "refused": True, "error": captcha_refused()}
             if pays and (told := self._not_there(cancelled, ends and bool(_mark(args).get("asked")), "Return" if ends else "Space")):
                 return told
             ran = ends and (where != "agent" or "shift" not in combo) or where == "terminal" and self._runs_line(combo)

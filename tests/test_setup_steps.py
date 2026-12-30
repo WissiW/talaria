@@ -397,10 +397,12 @@ def test_the_page_is_told_each_step_of_an_install_and_its_end(monkeypatch):
     assert sent == [(False, "", ""), (True, "hermes", ""), (True, "get", ""), (False, "get", "download"), (False, "get", "download")]
 
 
-def test_the_note_goes_once_the_tools_are_on(monkeypatch):
+@pytest.mark.parametrize("system", ("darwin", "win32", "linux"))
+def test_the_note_goes_once_the_tools_are_on(monkeypatch, system):
     """The user runs the command the page gives: a line that stays would read as « it failed again »."""
     import asyncio
     page = page_backend(monkeypatch)
+    monkeypatch.setattr(page.sys, "platform", system)
     saved = {"platform_toolsets": {"cli": ["browser", "web"]}}   # Hermes's own settings, read again each time
     config = types.ModuleType("hermes_cli.config")
     config.load_config = lambda: saved
@@ -413,7 +415,9 @@ def test_the_note_goes_once_the_tools_are_on(monkeypatch):
     page.INSTALL["note"] = "setup"
     assert asyncio.run(page.state())["install_note"] == "setup"
     saved["platform_toolsets"]["cli"].append("computer_use")
-    assert asyncio.run(page.state()) == {"running": True, "approvals": "manual"}
+    after = asyncio.run(page.state())
+    hands = after.pop("hands", None)   # the lines to paste in Hermes, on Windows and Linux only
+    assert after == {"running": True, "approvals": "manual"} and bool(hands) == (system != "darwin")
 
 
 def test_a_git_bash_path_becomes_the_windows_one(monkeypatch):

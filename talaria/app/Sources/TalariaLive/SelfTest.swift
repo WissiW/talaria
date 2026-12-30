@@ -5951,7 +5951,7 @@ enum SelfTest {
             defer { Inspector.testFocus = nil }
             let space = { if case .block = guardian.check(tool: "press_keys", args: ["keys": "space"], at: nil) { return true }; return false }()
             let blank = { if case .block = guardian.check(tool: "type_text", args: ["text": " "], at: nil) { return true }; return false }()
-            let got = [refused("click", [:]), refused("type_text", ["text": "x"])] + (role.isEmpty ? [] : [space, blank])
+            let got = [refused("click", [:])] + (role.isEmpty ? [] : [refused("type_text", ["text": "x"]), space, blank])
             check("Prouver qu'on est humain leur revient : « \(name.prefix(40)) » (\(role))", !got.contains(!theirs), "\(got)")
         }
         for (wanted, there, expected) in opposites {

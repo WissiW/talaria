@@ -39,7 +39,7 @@ final class MacEar: Ear {
 
     // Opening and closing the microphone takes a moment: away from the main thread, one at a time.
     private static let queue = DispatchQueue(label: "talaria.ear", qos: .userInitiated)
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine(), tapped = false             // on that queue: a new one each time it opens
     private var observer: NSObjectProtocol?
     private let lock = NSLock()
     private var wanted = true                                        // under lock: the key is down
@@ -129,25 +129,59 @@ final class MacEar: Ear {
     // MARK: The microphone
 
     private func listen() throws {
+        if let testOpens { return try testOpens() }
+        let engine = AVAudioEngine()
+        self.engine = engine
         let format = engine.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false) else {
             throw TalariaError(L("aucun micro trouvé"))
         }
         engine.inputNode.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] sound, _ in self?.heard(sound, mono) }
+        tapped = true
         engine.prepare()
         try engine.start()
-        // Headphones plugged in, another microphone chosen: the engine stops by itself, and hears nothing more.
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self, self.isWanted, !self.engine.isRunning else { return }
-            self.end(.noMicrophone(L("Micro indisponible : %@", L("Le moteur audio s'est arrêté."))))
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.moved() }
+    }
+
+    /// Another microphone: chosen, plugged in, or headphones that leave the phone for this Mac as soon as it listens. The engine stops by itself
+    /// and hears nothing more: opened again on the one there is now, which may take it a moment. What was said is kept.
+    func moved(_ left: Int = 5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard !self.over, self.isWanted else { return }
+            Self.queue.async {
+                guard self.isWanted, !self.engine.isRunning else { return }
+                self.close()
+                DispatchQueue.main.async { self.again(left) }
+            }
+        }
+    }
+
+    private func again(_ left: Int) {
+        guard !over, isWanted else { return }
+        said.pause()
+        task?.cancel()
+        recognize()   // its sound may not have the same shape
+        Self.queue.async {
+            guard self.isWanted, !self.tapped else { return }
+            do {
+                try self.listen()
+                Trace.log("DERRIÈRE micro changé : rouvert")
+            } catch {
+                self.close()
+                return DispatchQueue.main.async {
+                    if left > 0 { self.moved(left - 1) } else { self.end(.noMicrophone(L("Micro indisponible : %@", error.localizedDescription))) }
+                }
+            }
+            if !self.isWanted { self.close() }
         }
     }
 
     private func close() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        guard engine.isRunning else { return }
+        guard tapped else { return }
+        tapped = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
@@ -182,6 +216,11 @@ final class MacEar: Ear {
             DispatchQueue.main.async { self?.told(result, error, by: request) }
         }
     }
+
+    /// Self-test: what opens in the place of the microphone, and words without a voice.
+    var testOpens: (() throws -> Void)?
+    var testRequest: AnyObject { lock.withLock { request } }
+    func testHears(_ words: String) { said.hear(words, ends: false) }
 
     /// Self-test: what it asks for, with no recogniser there to hear it.
     func testAsks() -> SFSpeechAudioBufferRecognitionRequest { recognize(); return lock.withLock { request } }

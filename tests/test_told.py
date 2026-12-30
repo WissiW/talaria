@@ -52,6 +52,8 @@ def test_no_voice_says_that_it_turned_the_microphone_off():
     told = [live_rtc.VOICE_INSTRUCTIONS, live.system_instruction(), live.system_instruction(hands="brain"), *(brain.instructions(platform=system) for system in ("darwin", "win32", "linux"))]
     assert all(rules.count(live.MIC) == 1 for rules in told)
     assert "cannot turn the microphone off" in live.MIC and "never say that you did" in live.MIC
+    # « Oui, je t'entends. Par contre, ton micro est indisponible »: it read an error that was over, still on Talaria's page.
+    assert "When their words reach you, it works" in live.MIC and "\n" not in live.MIC
 
 
 @pytest.mark.parametrize("system", ["darwin", "win32", "linux"])

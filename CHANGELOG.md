@@ -17,6 +17,7 @@ What changes for the person using Talaria, version by version. Dates are when th
 - The app works for one Hermes profile, with its keys, its history and its agent. Its page moves it to another one.
 - With the key held, "well, I'd like you to open my calculator", said in the middle of other words, opens it without asking for a yes.
 - Talaria no longer says that it turned the microphone off: only its button does that, and it now tells you so.
+- Mac: headphones that leave your phone for the Mac as soon as Talaria listens no longer stop it: the microphone opens again on them.
 - Windows: a page is opened without the keys Hermes holds, as was already so on a Mac and on Linux.
 - Needs Hermes 1.0.8 or later.
 

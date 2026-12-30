@@ -2197,6 +2197,22 @@ enum SelfTest {
         wait(1.4)
         check("Pas un mot une seconde après un appui un peu long : elle n'attend plus", look { came?.0 == .words("") && (came?.1 ?? 9) < 1.3 }, "\(String(describing: look { came }))")
         look { real.drop() }
+        // Headphones that come to this Mac as soon as it listens stop the microphone that was open.
+        let moved = look { MacEar() }
+        var opened = 0, fails = 0, told: [Heard] = []
+        look { moved.onEnd = { told.append($0) }; moved.testOpens = { opened += 1; if fails > 0 { fails -= 1; throw TalariaError("occupé") } } }
+        let ran = look { () -> AnyObject in let request = moved.testAsks(); moved.testHears("Ouvre Notes"); moved.moved(); return request }
+        wait(0.6)
+        check("Un casque qui arrive pendant l'écoute : le micro se rouvre, et les mots restent", look { opened == 1 && told.isEmpty && moved.words == "Ouvre Notes" && moved.testRequest !== ran }, "\(look { (opened, told, moved.words) })")
+        look { fails = 2; moved.moved() }
+        wait(1.6)
+        check("… même s'il lui faut un instant pour être prêt", look { opened == 4 && told.isEmpty }, "\(look { (opened, told) })")
+        look { fails = 99; moved.moved() }
+        wait(3)
+        check("… et sans micro du tout, c'est dit une fois", look { told == [.noMicrophone(L("Micro indisponible : %@", "occupé"))] }, "\(look { (opened, told) })")
+        let gone = look { () -> MacEar in let gone = MacEar(); gone.testOpens = { opened = -1 }; gone.moved(); gone.drop(); return gone }
+        wait(0.6)
+        check("… mais la touche lâchée entre-temps le laisse fermé", look { opened != -1 && gone.words.isEmpty }, "")
 
         // Kept at the top, the open conversation leaves its place, and hears again only once it has it back.
         fresh()

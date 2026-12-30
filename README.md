@@ -185,8 +185,9 @@ Talaria acts in your real apps, with your real mouse when it needs it, so it is 
 - **Hermes's own approval.** On Windows and Linux, Hermes lets Talaria use the mouse and the keyboard once you have added its line to
   the Command Allowlist (or with approvals off). Talaria never writes that list and never answers for you: when Hermes refuses, it
   stops and says so. On the Mac, Talaria uses its own hands.
-- **Three things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
-  site of its list (you can add yours to both), and to type a card number or an IBAN. A number given box after
+- **Four things it refuses**, whatever the setting: to open a password manager of its list, to act on a banking, payment or tax
+  site of its list (you can add yours to both), to type a card number or an IBAN, and to tick “I'm not a robot” and the like for
+  you, when Talaria recognises that box by its name. A number given box after
   box is not completed either, except in a spreadsheet; one you copied yourself can still be pasted. On Windows and Linux, a page
   already open is recognised only by its window's title: if that title does not name the bank, Talaria can act there and the
   picture can leave. Close such a page before you call Talaria.

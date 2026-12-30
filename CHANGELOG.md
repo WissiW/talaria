@@ -2,6 +2,15 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
+## 0.19.1 — 2026-12-30
+
+- Talaria no longer ticks "I'm not a robot" and the like: it leaves that box to you, when it recognises it by its name. By @WissiW
+  (#35).
+- Windows and Linux: after your yes, or after the three seconds, Talaria looks at the window again. If you moved to another tab or
+  another app meanwhile, it does nothing and says so. By @WissiW (#36).
+- Windows and Linux: right after it opens a new message, the address of someone you did not name is shown for three seconds, as it is
+  elsewhere.
+
 ## 0.19.0 — 2026-12-30
 
 - A new voice, “Turn by turn”: you speak, Talaria answers aloud, then it listens again. It uses the voice set in Hermes, your Nous

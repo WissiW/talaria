@@ -45,6 +45,8 @@ def _ax_dict(app: str, title: str, controls: list[tuple[int, str, str, list[int]
     "Widget containing a Cloudflare security challenge",
     "reCAPTCHA",
     "hCaptcha checkbox",
+    "'I am human', Select in order to trigger the challenge, or to bypass it if you have an accessibility cookie",   # as hCaptcha names its own box
+    "Verifique que usted es un ser humano",
     "Cloudflare Turnstile",
 ])
 def test_captcha_controls_are_refused_in_four_languages(label: str):
@@ -60,6 +62,8 @@ def test_captcha_controls_are_refused_in_four_languages(label: str):
     ("reCAPTCHA", "TabItem"),
     ("Turnstile", "TreeItem"),
     ("captcha", "Edit"),
+    ("CAPTCHA", "MenuItem"),
+    ("I am human, and I like it", "CheckBox"),
     ("About Cloudflare Turnstile", "button"),
     ("install.sh", "Hyperlink"),
     ("I'm not a robot", "heading"),
@@ -124,3 +128,18 @@ def test_driver_refuses_captcha_via_click_coordinates_overlap_type_and_keyboard(
     # 6. Normal Windows Hyperlink named 'reCAPTCHA' AND typing into Email field still work!
     assert drv.step("click", {"element": 3, "label": "reCAPTCHA"}, lambda: False)["ok"] is True
     assert drv.step("type_text", {"element": 4, "label": "Email", "text": "a@b.com"}, lambda: False)["ok"] is True
+
+
+@pytest.mark.parametrize("name,args", [("press_keys", {"keys": "space"}), ("type_text", {"text": " "})])
+def test_a_space_goes_on_where_a_site_only_shows_the_badge(name: str, args: dict[str, Any]):
+    # Many sites show « reCAPTCHA » in a corner, with nothing to tick: a space there scrolls the page.
+    for role, label, goes in [("internal frame", "reCAPTCHA", True), ("Pane", "reCAPTCHA", True), ("check box", "I'm not a robot", False),
+                              ("Group", "Widget containing a Cloudflare security challenge", False)]:
+        def call(got: dict[str, Any], role=role, label=label):
+            if got.get("action") == "capture":
+                return _ax_dict("Chrome", "News", [(1, role, label, [1000, 700, 256, 60]), (2, "Hyperlink", "Home", [20, 20, 80, 24])])
+            return {"windows": [{"app": "Chrome", "title": "News"}]} if got.get("action") == "list_windows" else {"ok": True}
+
+        drv = Driver(call, Policy(), platform="linux", sleep=lambda _: None, elevated=lambda *a: False)
+        drv.look()
+        assert drv.step(name, args, lambda: False)["ok"] is goes, (role, label)

@@ -1749,7 +1749,9 @@ class Driver:
         return False
 
     def _screen_has_captcha(self) -> bool:
-        return any(is_captcha_control(c.label, c.role) for c in self.screen.controls.values())
+        """One that a key could tick. The badge that many sites show in a corner has nothing to press."""
+        return any(is_captcha_control(c.label, c.role) and (kind(c.role) in ("case", "bouton") or "security challenge" in fold(c.label))
+                   for c in self.screen.controls.values())
 
     def _refused(self, cu: dict[str, Any], policy: Optional[Policy] = None) -> Optional[dict[str, Any]]:
         verdict = self._verdict(cu, policy or self.policy)

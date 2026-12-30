@@ -1705,8 +1705,9 @@ _CAPTCHA_STRONG_RE = re.compile(
     r"ich\s+bin\s+kein\s+roboter|"
     r"(?:verify|confirm|prove)\s+(?:that\s+)?you(?:\s+are|\s*re)\s+(?:(?:a\s+)?human|not\s+a\s+robot)|"
     r"(?:verifie[rz]?|confirme[rz]?)\s+que\s+vous\s+(?:etes\s+(?:un\s+)?humain|n\s*etes\s+pas\s+un\s+robot)|"
-    r"(?:verifica[r]?|verifique|confirma[r]?)\s+que\s+(?:eres|es)\s+(?:un\s+(?:ser\s+)?)?humano|"
+    r"(?:verifica[r]?|verifique|confirma[r]?)\s+que\s+(?:eres|(?:usted\s+)?es)\s+(?:un\s+(?:ser\s+)?)?humano|"
     r"(?:bestatige(?:n\s+sie)?|verifiziere(?:n\s+sie)?)\s+dass\s+(?:(?:du|sie)\s+(?:ein\s+mensch|kein\s+roboter)\s+(?:bist|sind))|"
+    r"(?:i\s+am\s+human|je\s+suis\s+humain|soy\s+humano|ich\s+bin\s+ein\s+mensch)\s+select\s+in\s+order\s+to\s+trigger\s+the\s+challenge.*|"   # hCaptcha's own box
     r"widget\s+containing\s+(?:checkbox\s+for\s+h\s*captcha|a\s+cloudflare)\s+security\s+challenge|"
     r"(?:re\s*captcha|h\s*captcha|cloudflare\s+turnstile|turnstile|captcha)"
     r"(?:\s+(?:checkbox|challenge|verification|widget|check|case|verificacion|prufung))?"
@@ -1720,7 +1721,7 @@ _CAPTCHA_PASSIVE_ROLES = frozenset({
     "heading", "axheading", "document", "article", "region", "paragraph",
     "statictext", "axstatictext", "text", "link", "axlink", "hyperlink",
 })
-_CAPTCHA_EXEMPT_KINDS = frozenset({"lien", "onglet", "ligne", "champ"})
+_CAPTCHA_EXEMPT_KINDS = frozenset({"lien", "onglet", "ligne", "champ", "menu"})
 
 
 def is_captcha_control(label: str, role: str = "") -> bool:

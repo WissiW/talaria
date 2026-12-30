@@ -5850,6 +5850,43 @@ enum SelfTest {
         ("Partager", ["Arrêter de partager", "Annuler"], ""),
     ]
 
+    /// A control by its name and its kind of role, and whether it is a check that they are human: theirs to do. tests/test_captcha_rail.py reads it too.
+    private static let humans: [(String, String, Bool)] = [
+        ("I'm not a robot", "AXCheckBox", true),
+        ("I am not a robot", "AXCheckBox", true),
+        ("I'm not a robot reCAPTCHA", "AXCheckBox", true),
+        ("Je ne suis pas un robot", "AXCheckBox", true),
+        ("No soy un robot", "AXCheckBox", true),
+        ("Ich bin kein Roboter", "AXCheckBox", true),
+        ("I am human", "AXCheckBox", true),
+        ("Je suis humain", "AXCheckBox", true),
+        ("Soy humano", "AXCheckBox", true),
+        ("Ich bin ein Mensch", "AXCheckBox", true),
+        ("'I am human', Select in order to trigger the challenge, or to bypass it if you have an accessibility cookie", "AXCheckBox", true),
+        ("Verify you are human", "AXCheckBox", true),
+        ("Confirm you're not a robot", "AXButton", true),
+        ("Vérifiez que vous êtes humain", "AXCheckBox", true),
+        ("Verifique que usted es un ser humano", "AXCheckBox", true),
+        ("Bestätigen Sie, dass Sie ein Mensch sind", "AXCheckBox", true),
+        ("Widget containing a Cloudflare security challenge", "AXGroup", true),
+        ("Widget containing checkbox for hCaptcha security challenge", "AXGroup", true),
+        ("reCAPTCHA", "AXGroup", true),
+        ("Cloudflare Turnstile", "AXCheckBox", true),
+        ("I'm not a robot", "", true),
+        ("reCAPTCHA", "AXLink", false),
+        ("How reCAPTCHA works", "AXLink", false),
+        ("CAPTCHA", "AXMenuItem", false),
+        ("reCAPTCHA", "AXRadioButton", false),
+        ("captcha", "AXTextField", false),
+        ("I'm not a robot", "AXHeading", false),
+        ("I'm not a robot", "AXStaticText", false),
+        ("About Cloudflare Turnstile", "AXButton", false),
+        ("I am human, and I like it", "AXCheckBox", false),
+        ("Verify your email address", "AXButton", false),
+        ("Human Resources", "AXButton", false),
+        ("Robot Vacuum Cleaner", "AXCheckBox", false),
+    ]
+
     /// A name given with a number or a place, the name of the control that is there, and whether one is the other's
     /// opposite: then it is not clicked. A name cut short, or in the brain's own words, still is.
     private static let opposites: [(String, String, Bool)] = [
@@ -5904,6 +5941,18 @@ enum SelfTest {
         for (wanted, shown, expected) in numbered {
             let list = controls(shown), hit = ElementMap.meant(list[0], wanted, named: ElementMap.best(wanted, in: list))?.label ?? ""
             check("Le numéro de « \(shown[0]) » avec le nom « \(wanted) »", hit == expected, "→ \(hit.isEmpty ? "rien" : hit)")
+        }
+        let guardian = SafetyGuard()
+        for (name, role, theirs) in humans {
+            let aimed = role.isEmpty ? nil : (role: role, name: name)
+            let refused = { (tool: String, args: [String: Any]) -> Bool in
+                if case .block = guardian.check(tool: tool, args: args.merging(["label": name]) { $1 }, at: nil, aimed: aimed) { return true }; return false }
+            Inspector.testFocus = { (name, [role, "AXWebArea"]) }
+            defer { Inspector.testFocus = nil }
+            let space = { if case .block = guardian.check(tool: "press_keys", args: ["keys": "space"], at: nil) { return true }; return false }()
+            let blank = { if case .block = guardian.check(tool: "type_text", args: ["text": " "], at: nil) { return true }; return false }()
+            let got = [refused("click", [:]), refused("type_text", ["text": "x"])] + (role.isEmpty ? [] : [space, blank])
+            check("Prouver qu'on est humain leur revient : « \(name.prefix(40)) » (\(role))", !got.contains(!theirs), "\(got)")
         }
         for (wanted, there, expected) in opposites {
             check("« \(wanted) » \(expected ? "ne clique pas sur" : "peut désigner") « \(there) »", Snapper.opposed(wanted, there) == expected, "")

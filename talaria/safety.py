@@ -1719,7 +1719,7 @@ _CAPTCHA_SHORT_RE = re.compile(
 )
 _CAPTCHA_PASSIVE_ROLES = frozenset({
     "heading", "axheading", "document", "article", "region", "paragraph",
-    "statictext", "axstatictext", "text", "link", "axlink", "hyperlink",
+    "statictext", "axstatictext", "text", "link", "axlink", "hyperlink", "radiobutton", "axradiobutton",
 })
 _CAPTCHA_EXEMPT_KINDS = frozenset({"lien", "onglet", "ligne", "champ", "menu"})
 

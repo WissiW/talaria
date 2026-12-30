@@ -889,6 +889,19 @@ final class SafetyGuard {
         return Self.chats(app: app.localizedName ?? "", url: page.url, title: page.browser ? Inspector.frontWindowTitle() : nil, field: field)
     }
 
+    /// « I'm not a robot » and the like, on what can be ticked: that check is theirs to do. The names of is_captcha_control in safety.py.
+    private static let human = "^(i ?a?m not a robot( re ?captcha)?|je ne suis pas un robot|no soy un robot|ich bin kein roboter"
+        + "|(verify|confirm|prove) (that )?you( are| ?re) ((a )?human|not a robot)|(verifie[rz]?|confirme[rz]?) que vous (etes (un )?humain|n ?etes pas un robot)"
+        + "|(verifica[r]?|verifique|confirma[r]?) que (eres|(usted )?es) (un (ser )?)?humano|(bestatige(n sie)?|verifiziere(n sie)?) dass (du|sie) (ein mensch|kein roboter) (bist|sind)"
+        + "|(i ?a?m human|je suis humain|soy humano|ich bin ein mensch)( select in order to trigger the challenge.*)?"
+        + "|widget containing (checkbox for h ?captcha|a cloudflare) security challenge"
+        + "|(re ?captcha|h ?captcha|cloudflare turnstile|turnstile|captcha)( (checkbox|challenge|verification|widget|check|case|verificacion|prufung))?)$"
+
+    static func provesHuman(_ names: [Consent.Named]) -> String? {
+        names.first { !["lien", "onglet", "ligne", "champ", "menu", "texte"].contains($0.kind)
+            && has(fold($0.name).replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces), human) }?.name
+    }
+
     /// A text that has not left: the field it is in, whether it was typed to be sent, and whether they wrote it themselves.
     struct Draft { var field = "", leaves = false, theirs = false }
 
@@ -925,6 +938,10 @@ final class SafetyGuard {
                                                    about: about, front: look(), web: web)
             return .ask(text, control: control, kind: needs)
         }
+        /// Theirs to do, whoever asks.
+        func theirs(_ names: [Consent.Named]) -> Verdict? {
+            Self.provesHuman(names).map { .block(L("« %@ » est protégé : Talaria n'y touche pas. L'utilisateur le fait lui-même.", Consent.short($0))) }
+        }
         func click(_ name: String) -> Verdict { .ask(L("Je clique sur « %@ » ?", Consent.short(name)), control: "", kind: "send") }
         func press(_ combo: String) -> Verdict { .ask(L("J'appuie sur %@ pour envoyer ?", Activity.keys(combo)), control: "", kind: "send") }
         /// The button that sends or publishes among these: the model says so, or its name does.
@@ -954,6 +971,7 @@ final class SafetyGuard {
         /// it; one with no name, or where nothing tells, could be the one that pays.
         func pressed(_ focus: (name: String, roles: [String])?, space: Bool) -> Verdict? {
             let kind = focus.map { ElementMap.kind($0.roles.first ?? "") } ?? ""
+            if let no = theirs([(kind, focus?.name ?? "")]) { return no }
             if let focus, !["bouton", "lien", "menu", "case", "onglet"].contains(kind) || !space && !focus.roles.contains("AXWebArea") { return space ? nil : held(in: focus) }
             guard let name = focus?.name, !Consent.nameless(name) || kind == "case" && focus?.roles.contains("AXWebArea") == false else {
                 return (space ? paid(in: focus, page).map { .hold($0) } : held(in: focus)) ?? ((space || focus != nil) && waiting() ? press(space ? "space" : "return") : nil)
@@ -982,6 +1000,7 @@ final class SafetyGuard {
             let under = landed(), right = (args["button"] as? String) == "right"   // opens a menu, whatever is under it
             let kind = under.names.first?.kind ?? ElementMap.kind(under.roles.first ?? "")
             if !right {
+                if let no = theirs(under.names + [(aimed.map { ElementMap.kind($0.role) } ?? kind, called), (aimed.map { ElementMap.kind($0.role) } ?? "", aimed?.name ?? "")]) { return no }
                 if let ask = asked(under.names, waits: declared || word != nil, called: called) { return ask }
                 if let send = sender(under.names + (field ? [] : [(kind, called)])) { return send }
                 let nameless = Consent.nameless(read) && under.names.allSatisfy { Consent.nameless($0.name) } && !(typed()?.theirs == true && Consent.otherIcon(called)) && (under.roles.isEmpty && target == nil || ["bouton", "lien", "menu", "image", "contrôle"].contains(kind))
@@ -996,6 +1015,10 @@ final class SafetyGuard {
             // The click into the field is a click like any other: typing "into" « Envoyer » presses it.
             let into = [called, point.map(Inspector.label(at:)) ?? ""].joined(separator: " "), word = confirmWord(in: into, field: field)
             let under = landed(), submit = (args["submit"] as? Bool) == true
+            if own != nil || point != nil {
+                let kind = own.map { ElementMap.kind($0.role) } ?? under.names.first?.kind ?? ""
+                if let no = theirs(under.names + [(kind, own?.name ?? ""), (kind, called)]) { return no }
+            }
             // What is there, not what the model calls it.
             let place = own == nil && point == nil ? nil : own.map { ($0.name == ElementMap.unnamed ? "" : $0.name, [$0.role] + under.roles) } ?? (under.names.first { $0.kind == "champ" }?.name ?? "", under.roles)
             if own == nil, point == nil {

@@ -7,6 +7,7 @@ import pytest
 
 from talaria.driver import Driver
 from talaria.safety import Policy, is_captcha_control
+from test_driver import table
 
 
 def _ax(app: str, title: str, controls: list[tuple[int, str, str, tuple[int, int, int, int]]]) -> str:
@@ -75,6 +76,11 @@ def test_captcha_controls_are_refused_in_four_languages(label: str):
 ])
 def test_normal_articles_windows_links_tabs_and_fields_are_never_falsely_blocked(label: str, role: str):
     assert is_captcha_control(label, role) is False
+
+
+@pytest.mark.parametrize("label, role, theirs", table("humans"))
+def test_the_mac_and_the_other_systems_refuse_the_same_checks(label: str, role: str, theirs: bool):
+    assert is_captcha_control(label, role) is theirs
 
 
 def test_driver_refuses_captcha_via_click_coordinates_overlap_type_and_keyboard():

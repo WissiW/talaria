@@ -2,7 +2,7 @@
 
 What changes for the person using Talaria, version by version. Dates are when the version was published.
 
-## 0.19.0 — 2026-12-28
+## 0.19.0 — 2026-12-30
 
 - A new voice, “Turn by turn”: you speak, Talaria answers aloud, then it listens again. It uses the voice set in Hermes, your Nous
   subscription included, and needs no key for a live voice. It is what you get when no account or key opens a live one. If a live voice

@@ -1774,6 +1774,7 @@ class Driver:
                 return refused
             if self.screen.app != prev_app or self._astray(cu):
                 raise Ended("moved")
+            self._stale = False   # a window that cannot be read is not looked at for ever
             return self._guard(cu, intent, what, cancelled, called, policy, goes, said)
         before, under = self.screen, self._under(cu)
         if self._alone():
@@ -1905,6 +1906,14 @@ class Driver:
         typed, seen = self.typed, self.seen
         self._look(with_image=False)
         self.typed, self.seen = typed, seen
+
+    def _caught_up(self) -> None:
+        """A step of the plan went through since the last look: what is judged and shown next is the window of now, in the same app."""
+        if self._stale:
+            app = self.screen.app
+            self._look_again()
+            if self.screen.app != app:
+                raise Ended("moved")
 
     def _look_before(self, keys: str) -> None:
         """A key that presses a button acts on the window of now: a dialog may have come since the last look, by the gesture before it or by itself."""
@@ -2070,11 +2079,7 @@ class Driver:
 
     def _agree_here(self, question: str, cancelled: Callable[[], bool], kind: str = "", control: str = "") -> None:
         """A yes to what goes into the window in front."""
-        if self._stale:
-            prev_app = self.screen.app
-            self._look_again()
-            if self.screen.app != prev_app:
-                raise Ended("moved")
+        self._caught_up()
         before = self.screen
         self._ask(question, control, cancelled, kind)
         self._asked = "yes"
@@ -2117,11 +2122,7 @@ class Driver:
         """Before the line under way runs, or something is pasted on it: nothing when the user said it; a few seconds when
         the model wrote it; their yes when it is dangerous, was read on the screen, or is a paste they did not ask for.
         `goes`: it is said to send or publish, and waits for that yes."""
-        if self._stale:
-            prev_app = self.screen.app
-            self._look_again()
-            if self.screen.app != prev_app:
-                raise Ended("moved")
+        self._caught_up()
         line, whose = self._line(), {who for text, who in self._lines.get(self.screen.app, []) if text or who}
         if line == self._agreed or not line.strip() and pasted is None:
             return
@@ -2296,12 +2297,8 @@ class Driver:
         """A stranger's address, before it goes in the field of those who receive; or in one nobody can tell from it."""
         if self.approvals == "off" or self._asked or _MESSAGE_BOX_RE.search(fold(field)):
             return
+        self._caught_up()
         if receives(field) or not field and only_addresses(text) and any(role == "champ" and receives(label) for role, label in self._window()):
-            if self._stale:
-                prev_app = self.screen.app
-                self._look_again()
-                if self.screen.app != prev_app:
-                    raise Ended("moved")
             before = self.screen
             self._count(_say("add_person", name=stranger), COUNTDOWN, cancelled)
             self._asked = "count"
@@ -2586,6 +2583,8 @@ class Driver:
                 return {"ok": False, "error": "What is in that box could not be selected: nothing was typed.", **_err(out)}
             if mark.get("to"):
                 self._add_person(text, str(mark["to"]), cancelled, self._field)
+            if mark.get("show") and self._stale:   # a tab just opened has its own title
+                self._look_again()
             app, title = self.screen.app, self.screen.title
             if on_web(app, title) and (_ADDRESS_BAR_RE.search(fold(self._field)) or not self._field and not self._writing) or _LAUNCHER_RE.search(app):
                 before_site, was_asked = self.screen, self._asked

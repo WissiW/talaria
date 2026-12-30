@@ -273,3 +273,48 @@ def test_add_person_and_typed_open_site_countdown_revalidation():
         assert any(m.get("type") == "countdown" and not m.get("ask") for m in shown_s)
         assert out_s[0]["result"]["ok"] is False and out_s[0]["result"].get(expect_key)
         assert not any(c["action"] == "type" for c in inputs_s)
+
+
+def test_a_plan_that_opens_a_tab_or_a_message_first_still_goes_on():
+    # The first step changes the title itself: the pause is about the window of after it, not the one the plan began in.
+    bar = [(1, "edit", "Address and search bar", (80, 40, 500, 28))]
+    for keys, start, there, text, mark in [
+        ("ctrl+t", ("Chrome", "Inbox - Gmail - Google Chrome", bar), ("Chrome", "New Tab - Google Chrome", bar),
+         "example.org", {"show": "example.org", "site": "example.org"}),
+        ("ctrl+n", ("Outlook", "Inbox - Outlook", [(1, "edit", "Search", (50, 50, 300, 28))]),
+         ("Outlook", "Untitled - Message", [(1, "edit", "To", (50, 50, 300, 28))]), "stranger@example.com", {"to": "stranger@example.com"}),
+    ]:
+        drv, state, inputs, shown = _make(start)
+        orig = drv.raw_call
+
+        def opens(args, orig=orig, state=state, there=there):
+            out = orig(args)
+            if args.get("action") == "key" and not state.get("done"):
+                state.update(cur=there, done=True)
+            return out
+
+        drv.raw_call = opens
+        out = drv.run([{"call_id": "n1", "name": "press_keys", "args": {"keys": keys}},
+                       {"call_id": "n2", "name": "type_text", "args": {"text": text, "_mark": mark}}], lambda: False)
+        assert [o["result"]["ok"] for o in out] == [True, True], out
+        assert sum(m.get("type") == "countdown" for m in shown) == 1, keys   # shown for its three seconds all the same
+        assert {"action": "type", "text": text} in inputs
+
+
+def test_a_window_that_cannot_be_read_any_more_never_makes_it_look_for_ever():
+    drv, state, inputs, _ = _make(("Chrome", "Settings - Chrome", [(1, "button", "Next", (20, 20, 80, 30))]))
+    reads = []
+
+    def lost(args):
+        if args["action"] == "capture":
+            reads.append(1)
+            assert len(reads) < 60, "it looks again and again"
+            raise RuntimeError("no window to read")
+        return json.dumps({"ok": True})
+
+    drv.raw_call = lost
+    drv.run([{"call_id": "z1", "name": "click", "args": {"element": 1, "label": "Next"}}], lambda: False)
+    drv.look()
+    for _ in range(2):
+        drv.run([{"call_id": "z2", "name": "click", "args": {"x": 500, "y": 500, "label": "Export"}}], lambda: False)
+    assert len(reads) < 60

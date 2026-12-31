@@ -648,7 +648,7 @@ test('the voice one hears, with the one it starts with; Gemini Live waits for it
   assert.deepEqual(page.sent, [{ cmd: 'choose', which: 'heard', text: 'cedar' }])
   const localPage = await open({ ...PC, brain: { ...BRAIN, engine: 'local', voices: [] } })
   const pcItems = all(localPage.row('Voix'), node => node.type === 'item')
-  assert.deepEqual(pcItems.map(text), ['GPT-Live', 'Gemini Live', 'La voix de mon ordinateur'])
+  assert.deepEqual(pcItems.map(text), ['Chacun son tour', 'GPT-Live', 'Gemini Live', 'La voix de mon ordinateur'])
   assert.match(text(localPage.row('Voix')), /Privé et sans crédits voix/)
   assert.match(localPage.text(), /Ta voix reste sur ton ordinateur/)
   assert.match(localPage.text(), /second raccourci est transcrit par Hermes/)

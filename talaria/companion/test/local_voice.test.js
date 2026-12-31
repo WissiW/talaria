@@ -40,7 +40,9 @@ function makeSession (aboutOverrides = {}, { tokenFn = null, clockStart = 10000 
     close: () => voiceCalls.push(['close']),
     speak: (t, d, e, ref) => voiceCalls.push(['speak', t, d, e, ref]),
     note: () => {},
-    mute: m => voiceCalls.push(['mute', m])
+    mute: m => voiceCalls.push(['mute', m]),
+    cut: () => voiceCalls.push(['cut']),
+    listen: () => voiceCalls.push(['listen'])
   }
   const ui = {
     changed: () => uiCalls.push('changed'),

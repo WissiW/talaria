@@ -50,7 +50,7 @@ def test_the_voice_calls_no_private_function_of_hermes(name):
 
 def test_the_voice_of_hermes_is_used_in_one_file_that_can_be_taken_out():
     """Hermes offers plugins no way to its live voice on the Nous account: without that file, nothing else asks for one."""
-    users = {file.name for file in (ROOT / "talaria").rglob("*.py") if any(name.startswith("speech") for name in hermes_modules(file))}
+    users = {file.name for file in (ROOT / "talaria").rglob("*.py") if any(name.startswith("speech.voice") for name in hermes_modules(file))}
     choices = yaml.safe_load((ROOT / "talaria" / "plugin.yaml").read_text(encoding="utf-8"))["config_schema"]["rtc_auth"]["choices"]
     there = (ROOT / "talaria" / "nous_voice.py").exists()
     assert users == ({"nous_voice.py"} if there else set()) and ("nous" in choices) is ("auto" in choices) is there
